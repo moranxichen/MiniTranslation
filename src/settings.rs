@@ -81,7 +81,7 @@ impl App {
             secrets: vec![None; PROVIDERS.len()],
         }));
         ui.settings.set(true);
-        ui.keyword_page.set(false);
+        ui.page.set(GENERAL);
         ui.set(RULES, &keywords);
         self.show_keys();
         self.sync_startup(startup);
@@ -288,7 +288,7 @@ impl App {
         ui.settings.set(false);
         ui.set_theme(self.cfg.borrow().theme);
         if ui.expanded.get() {
-            ui.message(COPY_HINT, false);
+            ui.result_hint(false);
         } else {
             self.refresh();
         }
@@ -304,11 +304,38 @@ impl App {
         let was = ui.recording.get();
         self.cancel_recording();
         match id {
-            GENERAL | KEYWORDS => {
-                ui.keyword_page.set(id == KEYWORDS);
+            GENERAL | KEYWORDS | DICTIONARIES => {
+                ui.page.set(id);
+                if id == DICTIONARIES {
+                    ui.dictionary_counts.set(dictionary::counts());
+                }
                 ui.message("", false);
                 ui.layout(false);
                 SetFocus(ui.item(id));
+            }
+            OPEN_FOLDER => {
+                use std::os::windows::ffi::OsStrExt;
+                let Some(folder) = dictionary::directory() else {
+                    return ui.message("无法定位程序目录", true);
+                };
+                let path: Vec<_> = folder.as_os_str().encode_wide().chain([0]).collect();
+                if std::fs::create_dir_all(&folder).is_err()
+                    || ShellExecuteW(
+                        ui.hwnd,
+                        w!("open"),
+                        path.as_ptr(),
+                        null(),
+                        null(),
+                        SW_SHOWNORMAL,
+                    ) as isize
+                        <= 32
+                {
+                    ui.message("无法打开词库目录，请检查文件夹权限", true);
+                }
+            }
+            RESCAN => {
+                ui.dictionary_counts.set(dictionary::counts());
+                ui.message("词库状态已刷新", false);
             }
             SERVICE => {
                 let mut names: Vec<_> = PROVIDERS.iter().map(|p| p.1).collect();

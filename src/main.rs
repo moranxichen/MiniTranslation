@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod config;
+mod dictionary;
 mod query;
 mod selection;
 mod settings;
@@ -40,9 +41,9 @@ const READY: u32 = WM_APP + 3;
 const TOGGLE: u32 = WM_APP + 4;
 const LAUNCH_ID: i32 = 1;
 const SELECTION_ID: i32 = 2;
-const COPY_HINT: &str = "Ctrl + Enter 复制译文";
 enum Reply {
-    Translated(u64, Result<Vec<String>, String>),
+    Online(u64, &'static str),
+    Translated(u64, &'static str, Result<Vec<String>, String>),
     Selection(u64, isize, Result<String, String>),
 }
 
@@ -293,31 +294,36 @@ impl App {
                     ui.message("还有请求在处理，请稍后再试", true);
                     return;
                 }
-                let provider_name = label(PROVIDERS, &provider);
-                let key = if provider == "mymemory" {
-                    String::new()
-                } else {
-                    match system::load_key(&provider) {
-                        Ok(key) if !key.is_empty() => key,
-                        Ok(_) => {
-                            ui.message(
-                                &format!("请先在设置中填写 {provider_name} 的 API 密钥"),
-                                true,
-                            );
-                            return;
-                        }
-                        Err(e) => return ui.message(&e, true),
-                    }
-                };
                 self.refresh();
                 let id = self.generation.get();
                 let sender = self.sender.clone();
                 let handle = hwnd as usize;
                 let worker = std::thread::Builder::new().spawn(move || {
-                    let result = translate::translate(&provider, &key, &source, &target, &text);
-                    if sender.send(Reply::Translated(id, result)).is_ok() {
-                        PostMessageW(handle as HWND, READY, 0, 0);
+                    let notify = |reply| {
+                        if sender.send(reply).is_ok() {
+                            PostMessageW(handle as HWND, READY, 0, 0);
+                        }
+                    };
+                    // A local hit never needs the fallback provider's credentials.
+                    if let Some(choices) = dictionary::lookup(&source, &target, &text) {
+                        notify(Reply::Translated(id, "本地词典", Ok(choices)));
+                        return;
                     }
+                    let name = label(PROVIDERS, &provider);
+                    let result = (|| {
+                        let key = if provider == "mymemory" {
+                            String::new()
+                        } else {
+                            let key = system::load_key(&provider)?;
+                            if key.is_empty() {
+                                return Err(format!("请先在设置中填写 {name} 的 API 密钥"));
+                            }
+                            key
+                        };
+                        notify(Reply::Online(id, name));
+                        translate::translate(&provider, &key, &source, &target, &text)
+                    })();
+                    notify(Reply::Translated(id, name, result));
                 });
                 if worker.is_err() {
                     return ui.message("无法启动翻译任务，请稍后再试", true);
@@ -325,7 +331,7 @@ impl App {
                 self.outstanding.set(self.outstanding.get() + 1);
                 self.loading.set(true);
 
-                ui.message(&format!("正在使用 {provider_name} 翻译…"), false);
+                ui.message("正在查询…", false);
             }
             _ => ui.message("请输入要翻译或查询的内容", true),
         }
@@ -334,8 +340,14 @@ impl App {
     unsafe fn receive(&self) {
         let ui = &self.ui;
         while let Ok(reply) = self.receiver.try_recv() {
-            let (id, result) = match reply {
-                Reply::Translated(id, r) => (id, r),
+            let (id, origin, result) = match reply {
+                Reply::Online(id, name) => {
+                    if id == self.generation.get() {
+                        ui.message(&format!("正在使用 {name} 在线翻译…"), false);
+                    }
+                    continue;
+                }
+                Reply::Translated(id, name, r) => (id, name, r),
                 Reply::Selection(id, source, r) => {
                     self.selected(id, source, r);
                     continue;
@@ -348,10 +360,7 @@ impl App {
             self.loading.set(false);
 
             match result {
-                Ok(options) => {
-                    ui.display_results(options);
-                    ui.message(COPY_HINT, false);
-                }
+                Ok(options) => ui.display_results(origin, options),
                 Err(e) => ui.message(&e, true),
             }
         }
@@ -361,8 +370,11 @@ impl App {
         if !self.ui.expanded.get() {
             return;
         }
-        match system::copy(self.ui.hwnd, &self.ui.text(OUTPUT)) {
-            Ok(()) => self.ui.message("已复制译文", false),
+        let Some(text) = self.ui.chosen_text() else {
+            return;
+        };
+        match system::copy(self.ui.hwnd, &text) {
+            Ok(()) => self.ui.result_hint(true),
             Err(e) => self.ui.message(&e, true),
         }
         SetFocus(self.ui.item(INPUT));
@@ -372,7 +384,6 @@ impl App {
         match id {
             OPTIONS => self.open_settings(),
             COPY => self.copy(),
-            VARIANTS => self.ui.choose_result(),
             _ => self.settings_click(id),
         }
     }

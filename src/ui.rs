@@ -9,7 +9,7 @@ pub const INPUT: u32 = 101;
 pub const OUTPUT: u32 = 102;
 pub const OPTIONS: u32 = 103;
 pub const COPY: u32 = 104;
-pub const VARIANTS: u32 = 105;
+pub const DICTIONARIES: u32 = 105;
 pub const GENERAL: u32 = 106;
 pub const KEYWORDS: u32 = 107;
 pub const HOTKEY: u32 = 108;
@@ -25,6 +25,8 @@ pub const RULES: u32 = 119;
 pub const RESET: u32 = 120;
 pub const CANCEL: u32 = 121;
 pub const SAVE: u32 = 122;
+pub const OPEN_FOLDER: u32 = 123;
+pub const RESCAN: u32 = 124;
 
 const WIDTH: i32 = 460;
 const BASE: i32 = 54;
@@ -39,18 +41,34 @@ pub fn crlf(s: &str) -> String {
     s.replace("\r\n", "\n").replace('\n', "\r\n")
 }
 
+// Native EDIT positions use UTF-16, including two units for a CRLF.
+// Keep the display numbering out of the text copied to the clipboard.
+struct Choice {
+    start: usize,
+    end: usize,
+    text: String,
+}
+
+#[derive(Default)]
+struct Results {
+    origin: &'static str,
+    choices: Vec<Choice>,
+    active: usize,
+}
+
 pub struct Ui {
     pub hwnd: HWND,
     pub icon: HICON,
     pub settings: Cell<bool>,
     pub expanded: Cell<bool>,
-    alternatives: RefCell<Vec<String>>,
+    results: RefCell<Results>,
     pub api: Cell<usize>,
     pub dpi: Cell<i32>,
     fonts: Cell<Fonts>,
     message: RefCell<(String, bool)>,
     pub theme: Cell<usize>,
-    pub keyword_page: Cell<bool>,
+    pub page: Cell<u32>,
+    pub dictionary_counts: Cell<(u32, u32)>,
     pub recording: Cell<u32>,
     input_rows: Cell<i32>,
     result_rows: Cell<i32>,
@@ -78,12 +96,13 @@ impl Ui {
             icon,
             settings: Cell::new(false),
             expanded: Cell::new(false),
-            alternatives: RefCell::default(),
+            results: RefCell::default(),
             api: Cell::new(0),
             dpi: Cell::new(GetDpiForWindow(hwnd) as i32),
             fonts: Cell::default(),
             message: RefCell::default(),
-            keyword_page: Cell::default(),
+            page: Cell::new(GENERAL),
+            dictionary_counts: Cell::default(),
             recording: Cell::default(),
             theme: Cell::default(),
             input_rows: Cell::new(1),
@@ -94,10 +113,10 @@ impl Ui {
             (INPUT, ""),
             (OPTIONS, "设置"),
             (OUTPUT, ""),
-            (VARIANTS, "候选译文"),
             (COPY, "复制译文"),
             (GENERAL, "常规"),
             (KEYWORDS, "关键词"),
+            (DICTIONARIES, "词库"),
             (HOTKEY, ""),
             (STARTUP, ""),
             (SELECT_ENABLE, ""),
@@ -111,6 +130,8 @@ impl Ui {
             (SECRET, ""),
             (RESET, "恢复默认"),
             (RULES, ""),
+            (OPEN_FOLDER, "打开词库目录"),
+            (RESCAN, "刷新"),
             (CANCEL, "取消"),
             (SAVE, "保存"),
         ] {
@@ -145,11 +166,13 @@ impl Ui {
             if id == INPUT {
                 SetWindowSubclass(item, Some(input_proc), 1, 0);
                 SendMessageW(item, EM_SETLIMITTEXT, 24000, 0);
+            } else if id == OUTPUT {
+                SetWindowSubclass(item, Some(result_proc), 1, 0);
             } else if id == SECRET {
                 SendMessageW(item, EM_SETLIMITTEXT, 2048, 0);
             } else if id == RULES {
                 SendMessageW(item, EM_SETLIMITTEXT, 32000, 0);
-            } else if id != OUTPUT {
+            } else {
                 SetWindowSubclass(item, Some(button_proc), 1, 0);
             }
         }
@@ -181,7 +204,8 @@ impl Ui {
 
     pub unsafe fn message(&self, text: &str, error: bool) {
         let previous = self.message.replace((text.into(), error));
-        if !self.settings.get() && previous.0.is_empty() != text.is_empty() {
+        if !self.settings.get() && !self.expanded.get() && previous.0.is_empty() != text.is_empty()
+        {
             self.layout(false);
         }
         InvalidateRect(self.hwnd, null(), 0);
@@ -192,50 +216,102 @@ impl Ui {
             return false;
         }
         self.set(OUTPUT, "");
-        self.alternatives.borrow_mut().clear();
+        self.results.replace(Results::default());
         true
     }
 
-    pub unsafe fn display_results(&self, options: Vec<String>) {
-        self.set(OUTPUT, &crlf(&options[0]));
-        if options.len() > 1 {
-            self.alternatives.replace(options);
+    pub unsafe fn display_results(&self, origin: &'static str, options: Vec<String>) {
+        let numbered = options.len() > 1;
+        let mut choices = Vec::with_capacity(options.len());
+        let mut display = String::new();
+        let mut pos = 0;
+        for (i, text) in options.into_iter().enumerate() {
+            if i > 0 {
+                display.push_str("\r\n");
+                pos += 2;
+            }
+            if numbered {
+                let label = format!("{}.  ", i + 1);
+                pos += label.len();
+                display.push_str(&label);
+            }
+            let text = crlf(&text);
+            display.push_str(&text);
+            let end = pos + text.encode_utf16().count();
+            choices.push(Choice {
+                start: pos,
+                end,
+                text,
+            });
+            pos = end;
         }
+        self.results.replace(Results {
+            origin,
+            choices,
+            active: 0,
+        });
+        self.set(OUTPUT, &display);
         self.expanded.set(true);
+        self.result_hint(false);
         self.layout(false);
     }
 
-    pub unsafe fn choose_result(&self) {
-        let current = self.text(OUTPUT);
-        let (selected, labels) = {
-            let choices = self.alternatives.borrow();
-            let selected = choices.iter().position(|s| crlf(s) == current).unwrap_or(0);
-            let labels = choices
-                .iter()
-                .map(|s| {
-                    let mut title: String = s
-                        .chars()
-                        .take(56)
-                        .map(|c| if c.is_control() { ' ' } else { c })
-                        .collect();
-                    if title.len() < s.len() {
-                        title.push('…');
-                    }
-                    title.replace('&', "&&")
-                })
-                .collect::<Vec<_>>();
-            (selected, labels)
+    pub unsafe fn result_hint(&self, copied: bool) {
+        let (origin, count, active) = {
+            let r = self.results.borrow();
+            (r.origin, r.choices.len(), r.active + 1)
         };
-        let items = labels.iter().map(String::as_str).collect::<Vec<_>>();
-        if let Some(i) = self.dropdown(VARIANTS, &items, selected) {
-            let chosen = self.alternatives.borrow().get(i).map(|s| crlf(s));
-            if let Some(text) = chosen {
-                self.set(OUTPUT, &text);
-                self.layout(false);
-                self.message(COPY_HINT, false);
+        let hint = if count > 1 {
+            self.set(COPY, &format!("复制第 {active} 条"));
+            if copied {
+                format!("已复制第 {active} 条")
+            } else {
+                format!("共 {count} 条，单击任一条复制")
             }
+        } else {
+            self.set(COPY, "复制译文");
+            if copied {
+                "已复制译文".into()
+            } else {
+                "单击译文或按 Ctrl + Enter 复制".into()
+            }
+        };
+        self.message(&format!("{origin}    ·    {hint}"), false);
+    }
+
+    pub fn chosen_text(&self) -> Option<String> {
+        let r = self.results.borrow();
+        r.choices.get(r.active).map(|c| c.text.clone())
+    }
+
+    unsafe fn select_at_caret(&self) -> bool {
+        let output = self.item(OUTPUT);
+        let (mut from, mut to) = (0u32, 0u32);
+        SendMessageW(
+            output,
+            EM_GETSEL,
+            std::ptr::from_mut(&mut from) as usize,
+            std::ptr::from_mut(&mut to) as isize,
+        );
+        // Preserve drag selection for Ctrl+C.
+        if from != to {
+            return false;
         }
-        SetFocus(self.item(INPUT));
+        let (start, end) = {
+            let mut results = self.results.borrow_mut();
+            let Some(i) = results
+                .choices
+                .iter()
+                .position(|choice| choice.end >= from as usize)
+            else {
+                return false;
+            };
+            results.active = i;
+            let choice = &results.choices[i];
+            (choice.start, choice.end)
+        };
+        SendMessageW(output, EM_SETSEL, start, end as isize);
+        true
     }
 
     fn px(&self, n: i32) -> i32 {
@@ -298,7 +374,7 @@ impl Ui {
             }
         }
         let settings = self.settings.get();
-        let keyword_page = self.keyword_page.get();
+        let page = self.page.get();
         let width = self.px(if settings { SETTINGS_WIDTH } else { WIDTH });
         let height = self.px(if settings {
             SETTINGS_HEIGHT
@@ -319,7 +395,7 @@ impl Ui {
         let old = self.fonts.get();
         if self.dpi.get() != old.dpi {
             let fonts = Fonts::new(self);
-            for id in INPUT..=SAVE {
+            for id in INPUT..=RESCAN {
                 let font = match id {
                     INPUT => fonts.input,
                     OUTPUT => fonts.output,
@@ -342,10 +418,10 @@ impl Ui {
                 WIDTH - 29,
                 self.result_height() - 16,
             ),
-            (VARIANTS, WIDTH - 200, bottom, 95, 32),
-            (COPY, WIDTH - 96, bottom, 84, 32),
-            (GENERAL, 366, 14, 82, 32),
-            (KEYWORDS, 454, 14, 86, 32),
+            (COPY, WIDTH - 112, bottom, 100, 32),
+            (GENERAL, 298, 14, 76, 32),
+            (KEYWORDS, 380, 14, 78, 32),
+            (DICTIONARIES, 464, 14, 76, 32),
             (HOTKEY, 120, 70, 186, 32),
             (STARTUP, 448, 70, 86, 32),
             (SELECT_ENABLE, 120, 115, 86, 32),
@@ -359,17 +435,19 @@ impl Ui {
             (SECRET, 130, 299, 392, 23),
             (RESET, 444, 64, 96, 31),
             (RULES, 30, 141, 500, 204),
+            (OPEN_FOLDER, 20, 306, 132, 34),
+            (RESCAN, 162, 306, 80, 34),
             (CANCEL, 366, FOOTER, 78, 34),
             (SAVE, 452, FOOTER, 88, 34),
         ] {
             let show = match id {
                 INPUT | OPTIONS => !settings,
-                VARIANTS => !settings && !self.alternatives.borrow().is_empty(),
                 OUTPUT | COPY => !settings && self.expanded.get(),
-                CANCEL | SAVE | GENERAL | KEYWORDS => settings,
-                SECRET => settings && !keyword_page && self.api.get() != 0,
-                RULES | RESET => settings && keyword_page,
-                _ => settings && !keyword_page,
+                CANCEL | SAVE | GENERAL | KEYWORDS | DICTIONARIES => settings,
+                SECRET => settings && page == GENERAL && self.api.get() != 0,
+                RULES | RESET => settings && page == KEYWORDS,
+                OPEN_FOLDER | RESCAN => settings && page == DICTIONARIES,
+                _ => settings && page == GENERAL,
             };
             let item = self.item(id);
             if show {
@@ -385,8 +463,13 @@ impl Ui {
                 );
                 if id == OUTPUT {
                     let lines = SendMessageW(item, EM_GETLINECOUNT, 0, 0);
-                    ShowScrollBar(item, SB_VERT, (lines > 5) as i32);
-                    let rows = (lines as i32).clamp(1, 5);
+                    let max_rows = if self.results.borrow().choices.len() > 1 {
+                        10
+                    } else {
+                        5
+                    };
+                    ShowScrollBar(item, SB_VERT, (lines > max_rows) as i32);
+                    let rows = lines.clamp(1, max_rows) as i32;
                     if self.result_rows.replace(rows) != rows {
                         return self.layout(false);
                     }
@@ -444,6 +527,27 @@ pub unsafe fn popup(hwnd: HWND, point: POINT, items: &[&str], selected: usize) -
     );
     DestroyMenu(menu);
     (choice > 0).then(|| choice as usize - 1)
+}
+
+unsafe extern "system" fn result_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
+    let result = DefSubclassProc(hwnd, msg, wp, lp);
+    if msg == WM_LBUTTONUP {
+        APP.with(|slot| {
+            if let Some(app) = slot.get() {
+                if app.ui.select_at_caret() {
+                    app.copy();
+                }
+            }
+        });
+    }
+    result
 }
 
 unsafe extern "system" fn input_proc(

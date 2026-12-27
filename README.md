@@ -2,16 +2,42 @@
 
 Windows 托盘翻译工具，使用 Rust、Win32 和系统自带的 WinHTTP。双击 Ctrl 唤出输入框，按 Enter 翻译，按 Ctrl + Enter 复制译文。
 
-**翻译需要联网。** 默认服务 MyMemory 免密钥，词库由服务商在线维护。程序没有内置离线词典。
+**中英互译优先查本地词典。** 词库独立于 exe，命中时无需联网或配置 API 密钥。没有安装对应词库、未命中或翻译其他语言时，程序会将原文发送到选定的在线服务。默认在线服务 MyMemory 免密钥。
 
 ## 开始使用
 
-1. 将 `dist\MiniTranslation.exe` 放到固定目录，双击运行。只有源码时，先按[构建与测试](#构建与测试)生成程序。
-2. 输入 `Hello world`，按 Enter 翻译。Shift + Enter 可换行。收到结果后，点击复制按钮或按 Ctrl + Enter。
+1. 将 `dist\MiniTranslation.exe` 和同级的 `dictionaries` 文件夹放到固定目录，双击运行。只有源码时，先按[构建与测试](#构建与测试)生成程序。
+2. 输入 `apple`，按 Enter 查询。Shift + Enter 可换行。所有释义和候选译文直接列在结果区，较长时可滚动。单击任意一条即可复制这条内容，复制按钮或 Ctrl + Enter 默认复制首条，之后复制上次点选的条目。
 3. 按 Esc 或点击窗口外部即可隐藏翻译框。下次双击 Ctrl 或单击托盘图标即可打开。
 4. 点输入框右侧的齿轮或按 `Ctrl + ,` 打开设置。「常规」中可以选择翻译服务、目标语言和颜色主题。薄荷、海蓝、浅紫、夜色四种主题均可预览，点击「保存」保留选择。
 
 可在设置中或右键托盘图标切换「开机自启动」。它默认关闭，开启后在当前 Windows 用户登录时静默运行。移动程序后请在新位置重新开启。要彻底退出程序，在翻译窗口按 Ctrl + Q，或右键托盘图标选择「退出」。
+
+## 离线词典
+
+手动输入和划词使用同一套词典。程序按完整词条匹配，支持英文单词、收录的短语及简繁体中文词条。英文不区分大小写。句子不会拆开逐字拼译。结果区会标明「本地词典」或实际使用的在线服务。网页关键词仍然打开浏览器。
+
+**安装或更新词库**时，将单独的 `MiniTranslation-dictionaries.zip` 解压到 exe 所在目录。目录结构如下。
+
+```text
+MiniTranslation.exe
+dictionaries/
+  en-zh.mtd
+  zh-en.mtd
+  SOURCES.txt
+  ECDICT-License.txt
+  CC-BY-SA-4.0.txt
+```
+
+「设置 → 词库」可查看两个方向的词条数，打开词库目录或刷新状态。每次查询都按需读取对应文件，替换后下次查询即生效。只保留一个方向也可以，另一个方向将使用在线服务。
+
+也可以在源码目录用 Python 3.9 或更高版本单独下载原始数据并生成索引。运行程序本身无需 Python。
+
+```powershell
+python tools/download_dictionary.py
+```
+
+默认输出到 `dist\dictionaries`，可以用 `--output` 指定其他词库目录。英译中采用 [ECDICT](https://github.com/skywind3000/ECDICT)，中译英采用 [CC-CEDICT](https://www.mdbg.net/chinese/dictionary?page=cc-cedict)。分发词库时请保留来源及许可文件。CC-CEDICT 及其转换后的数据采用 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。
 
 ## 自定义唤起快捷键
 
@@ -24,21 +50,21 @@ Windows 托盘翻译工具，使用 Rust、Win32 和系统自带的 WinHTTP。�
 
 **默认关闭。** 在「设置 → 常规」中开启「划词翻译」并保存。选中其他应用中的文字后，按 Ctrl + Alt + D 即可翻译。该组合键也可自定义。
 
-只有按下划词快捷键时，程序才通过 Windows UI Automation 读取选区，并将选中文字发给当前翻译服务。划词时不读写剪贴板，不解析关键词。例如选中 `yd hello` 会翻译整段文字，不会打开网页。
+只有按下划词快捷键时，程序才通过 Windows UI Automation 读取选区，按完整原文查询。划词时不读写剪贴板，不解析关键词。例如选中 `yd hello` 会翻译整段文字，不会打开网页。
 
 密码框不支持划词。部分应用不向 Windows 提供选区内容，此时请手动复制并粘贴到翻译框。
 
 ## 关键词
 
-用法参考 [Listary 的网络搜索](https://help.listary.com/zh-Hans/web-search)。关键词区分大小写，后面要加空格。可以组合一个服务名和一个目标语言或语言对，临时覆盖默认设置。
+用法参考 [Listary 的网络搜索](https://help.listary.com/zh-Hans/web-search)。关键词区分大小写，后面要加空格。可以组合一个服务名和一个目标语言或语言对，临时覆盖默认设置。指定翻译服务后仍然优先查本地词典，未命中时才调用指定服务。
 
 | 输入 | 按 Enter 后 |
 | --- | --- |
 | `你好` | 智能互译模式下译成英语 |
 | `jp 早上好` | 译成日语，`jp` 是 `ja` 的别名 |
 | `fr>zh bonjour` | 明确指定法语译中文 |
-| `dl en 明天见` | 使用已配置的 DeepL 译成英语 |
-| `youdao hello` | 使用已配置的有道智云，结果显示在窗口内 |
+| `dl en 明天见` | 译成英语，本地查不到时使用 DeepL |
+| `youdao hello` | 先查本地词典，查不到时使用有道智云 |
 | `yd hello` | 用浏览器打开有道词典，其他网页关键词有 `g` 谷歌翻译、`b` 百度翻译、`wiki` 中文维基百科 |
 | `\it works` | 翻译原文 `it works`，避免将开头的 `it` 识别为意大利语命令 |
 
@@ -59,7 +85,7 @@ bing = https://www.bing.com/search?q={q}
 
 在「设置 → 常规」中选择默认服务，按需填写密钥并保存。清空密钥并保存即可移除对应凭据。各家支持的语言、额度和费用以服务商为准。
 
-MyMemory 的首选译文有时会偏离语境。如果该次响应里还有同一句原文的其他译法，窗口会显示「候选译文」菜单。选中后可直接复制，不会重新发送原文。
+MyMemory 的首选译文有时会偏离语境。如果该次响应里还有同一句原文的其他译法，会一并列出，不会重新发送原文。
 
 | 服务与官方文档 | 关键词 | 密钥栏 |
 | --- | --- | --- |
@@ -73,7 +99,7 @@ MyMemory 的首选译文有时会偏离语境。如果该次响应里还有同�
 
 ## 隐私与权限
 
-- 在翻译框输入时，程序只在本机解析关键词。按 Enter 提交翻译或触发划词翻译后，原文才会发给所选服务商。MyMemory 将文本作为 HTTPS 请求的查询参数。网页查询内容可能出现在浏览器历史记录中，请避免提交敏感信息。
+- 输入时在本机解析关键词。提交后，本地词典命中的内容不会发给服务商。未命中时会自动联网，MyMemory 将文本作为 HTTPS 请求的查询参数。网页查询内容可能出现在浏览器历史记录中，请避免提交敏感信息。
 - 双击快捷键使用 Windows 原始输入，只跟踪目标键的状态和计时信息。程序不保存翻译历史。
 - 设置保存在 `%LOCALAPPDATA%\MiniTranslation\settings.json`，密钥保存在 Windows 凭据管理器的 `MiniTranslation/服务名` 通用凭据中。请勿把密钥写入关键词。
 - 无需管理员权限。自启动使用当前用户的注册表 Run 项。移除程序前先关闭自启动并退出，再删除 exe。需要彻底清理时也可删除上述设置和凭据。
@@ -92,4 +118,11 @@ Copy-Item -LiteralPath .\target\release\MiniTranslation.exe -Destination .\dist\
 
 默认测试不调用翻译接口。可以单独运行 `cargo test --locked live_mymemory -- --ignored`，它会向 MyMemory 发送 `Hello world`，检查是否返回中文。
 
-[MIT 许可证](LICENSE)
+独立词库可另外构建并打包。将生成的压缩包解压至程序所在目录即可使用。
+
+```powershell
+python tools/download_dictionary.py
+Compress-Archive -LiteralPath .\dist\dictionaries -DestinationPath .\dist\MiniTranslation-dictionaries.zip -Force
+```
+
+程序源码采用 [MIT 许可证](LICENSE)。独立词库的许可见上方「离线词典」。

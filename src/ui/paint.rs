@@ -231,12 +231,7 @@ impl Ui {
         if self.expanded.get() {
             let height = self.result_height();
             fill(dc, self.rect(0, entry, WIDTH, height), p.tint);
-            let max_w = if self.alternatives.borrow().is_empty() {
-                338
-            } else {
-                238
-            };
-            self.hint(dc, p, self.rect(16, entry + height + 6, max_w, 32));
+            self.hint(dc, p, self.rect(16, entry + height + 6, WIDTH - 140, 32));
         } else if !self.message.borrow().0.is_empty() {
             self.hint(dc, p, self.rect(17, entry - 4, 426, 28));
         }
@@ -268,7 +263,56 @@ impl Ui {
             DT_LEFT,
         );
         fill(dc, self.rect(20, 56, 520, 1), p.line);
-        if self.keyword_page.get() {
+        if self.page.get() == DICTIONARIES {
+            text(
+                dc,
+                f.bold,
+                p.ink,
+                self.rect(22, 68, 510, 30),
+                "中英离线词典",
+                DT_LEFT,
+            );
+            note(
+                22,
+                100,
+                516,
+                "输入或划词时先查本地。未收录的内容会交给所选在线服务。",
+            );
+            let (en, zh) = self.dictionary_counts.get();
+            for (y, title, count) in [
+                (139, "英译中    ·    ECDICT", en),
+                (196, "中译英    ·    CC-CEDICT", zh),
+            ] {
+                panel(
+                    dc,
+                    self.rect(20, y, 520, 48),
+                    p.surface,
+                    p.surface,
+                    self.px(8),
+                );
+                label(34, y + 8, 270, title);
+                let status = if count == 0 {
+                    "未安装或文件不可用".to_owned()
+                } else {
+                    format!("{count} 个词条")
+                };
+                text(
+                    dc,
+                    f.body,
+                    if count == 0 { p.muted } else { p.accent },
+                    self.rect(300, y + 8, 224, 32),
+                    &status,
+                    DT_RIGHT,
+                );
+            }
+            note(
+                22,
+                255,
+                516,
+                "词库与程序分开存放。把词库包内的文件放入下方目录即可生效。",
+            );
+            note(22, 277, 516, "英译中使用 en-zh.mtd，中译英使用 zh-en.mtd。");
+        } else if self.page.get() == KEYWORDS {
             text(
                 dc,
                 f.bold,
@@ -293,7 +337,7 @@ impl Ui {
                 22,
                 151,
                 516,
-                "开启后，选中文字并按划词快捷键，选区内容会发送到默认翻译服务。",
+                "启用后按划词快捷键翻译选区。本地查不到时会将原文发送到在线服务。",
             );
             fill(dc, self.rect(20, 181, 520, 1), p.line);
             label(22, 195, 96, "颜色主题");
@@ -314,7 +358,7 @@ impl Ui {
                     34,
                     326,
                     486,
-                    "每次最多 500 字节。提交后原文会发给服务商，请勿输入敏感内容。",
+                    "本地词库未命中时使用，每次最多 500 字节。请勿提交敏感内容。",
                 );
             } else {
                 label(22, 294, 92, "API 密钥");
@@ -341,13 +385,12 @@ impl Ui {
         let disabled = info.itemState & ODS_DISABLED != 0;
         let hover = !GetPropW(info.hwndItem, w!("hover")).is_null() && !disabled;
         let focus = info.itemState & ODS_FOCUS != 0;
-        let menu = matches!(id, TARGET | SERVICE | VARIANTS);
+        let menu = matches!(id, TARGET | SERVICE);
         let theme = matches!(id, THEME_0..=THEME_3);
         let recording = self.recording.get() == id;
         let title = self.text(id);
         let selected = match id {
-            GENERAL => !self.keyword_page.get(),
-            KEYWORDS => self.keyword_page.get(),
+            GENERAL | KEYWORDS | DICTIONARIES => self.page.get() == id,
             STARTUP | SELECT_ENABLE => title == "已开启",
             THEME_0..=THEME_3 => (id - THEME_0) as usize == self.theme.get(),
             _ => recording,
@@ -361,7 +404,7 @@ impl Ui {
             (p.tint, p.accent)
         } else if id == OPTIONS {
             (p.base, p.accent)
-        } else if matches!(id, GENERAL | KEYWORDS | RESET) {
+        } else if matches!(id, GENERAL | KEYWORDS | DICTIONARIES | RESET) {
             (p.base, p.muted)
         } else {
             (p.surface, p.ink)
