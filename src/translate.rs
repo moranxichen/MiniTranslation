@@ -6,8 +6,10 @@ use windows_sys::Win32::Security::Cryptography::{
     BCryptGenRandom, BCryptHash, BCRYPT_SHA256_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
 };
 
+mod custom;
 #[path = "http.rs"]
 mod http;
+pub use custom::{custom, custom_credential, validate_custom, DEFAULT_TEMPLATE};
 
 pub fn translate(
     provider: &str,
@@ -17,9 +19,7 @@ pub fn translate(
     text: &str,
 ) -> Result<Vec<String>, String> {
     let request = request(provider, key.trim(), source, target, text)?;
-    let bytes = http::send(&request)?;
-    let response = serde_json::from_slice(&bytes).map_err(|_| "翻译服务返回的数据格式异常")?;
-    choices(provider, text, &response)
+    choices(provider, text, &request.send()?)
 }
 
 // Keep the provider's first result. Translation memories may also contain
@@ -49,11 +49,63 @@ fn choices(provider: &str, text: &str, data: &Value) -> Result<Vec<String>, Stri
 }
 
 struct Request {
-    host: &'static str,
+    host: String,
+    port: u16,
+    secure: bool,
     path: String,
     headers: String,
     // A missing body selects GET. All other requests use POST.
     body: Option<String>,
+}
+
+impl Request {
+    fn send(&self) -> Result<Value, String> {
+        let bytes = http::send(self)?;
+        serde_json::from_slice(&bytes).map_err(|_| {
+            tr!(
+                "翻译服务返回的数据格式异常",
+                "The service returned invalid JSON.",
+                "翻訳サービスからの JSON 応答が無効です。"
+            )
+            .into()
+        })
+    }
+}
+
+fn validate_input(source: &str, target: &str, text: &str) -> Result<(), String> {
+    if text.trim().is_empty() {
+        return Err(tr!(
+            "请输入要翻译的文本",
+            "Enter text to translate.",
+            "翻訳するテキストを入力してください。"
+        )
+        .into());
+    }
+    if ![source, target]
+        .iter()
+        .all(|lang| !lang.is_empty() && lang.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-'))
+    {
+        return Err(tr!(
+            "请检查语言代码",
+            "Check the language codes.",
+            "言語コードを確認してください。"
+        )
+        .into());
+    }
+    Ok(())
+}
+
+// Header values must never contain controls, whitespace or an embedded NUL.
+fn validate_key(key: &str) -> Result<(), String> {
+    if !key.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(tr!(
+            "API 密钥格式有误，请检查空格或换行",
+            "Check the API key for spaces or line breaks.",
+            "API キーの空白や改行を確認してください。"
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn request(
@@ -63,15 +115,7 @@ fn request(
     target: &str,
     text: &str,
 ) -> Result<Request, String> {
-    if text.trim().is_empty() {
-        return Err("请输入要翻译的文本".into());
-    }
-    if ![source, target]
-        .iter()
-        .all(|lang| !lang.is_empty() && lang.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-'))
-    {
-        return Err("请检查语言代码".into());
-    }
+    validate_input(source, target, text)?;
     let language = |lang: &str| match (provider, lang) {
         ("microsoft", "zh") => "zh-Hans".to_owned(),
         ("youdao", "zh") => "zh-CHS".to_owned(),
@@ -80,10 +124,17 @@ fn request(
     };
     if provider == "mymemory" {
         if text.len() > 500 {
-            return Err("MyMemory 每次限 500 字节，请分段翻译或切换服务".into());
+            return Err(tr!(
+                "MyMemory 每次限 500 字节，请分段翻译或切换服务",
+                "MyMemory allows 500 bytes. Split the text or switch services.",
+                "MyMemory は 500 バイトまでです。分割するかサービスを変更してください。"
+            )
+            .into());
         }
         return Ok(Request {
-            host: "api.mymemory.translated.net",
+            host: "api.mymemory.translated.net".into(),
+            port: 443,
+            secure: true,
             path: format!(
                 "/get?q={}&langpair={}%7C{}",
                 encode(text),
@@ -95,13 +146,15 @@ fn request(
         });
     }
 
-    // Header values must never contain controls, whitespace or an embedded NUL.
     if key.is_empty() {
-        return Err("请先为当前服务配置 API 密钥".into());
+        return Err(tr!(
+            "请先为当前服务配置 API 密钥",
+            "Set the service API key first.",
+            "サービスの API キーを設定してください。"
+        )
+        .into());
     }
-    if !key.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err("API 密钥格式有误，请检查空格或换行".into());
-    }
+    validate_key(key)?;
     let (host, path, auth, payload) = match provider {
         "deepl" => {
             let host = if key.ends_with(":fx") {
@@ -135,7 +188,12 @@ fn request(
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-')
             {
-                return Err("微软翻译密钥格式应为 密钥 或 密钥|区域".into());
+                return Err(tr!(
+                    "微软翻译密钥格式应为 密钥 或 密钥|区域",
+                    "Microsoft expects key or key|region.",
+                    "Microsoft の形式は キー または キー|リージョン です。"
+                )
+                .into());
             }
             let mut auth = format!("Ocp-Apim-Subscription-Key: {token}\r\n");
             if !region.is_empty() {
@@ -153,10 +211,19 @@ fn request(
             )
         }
         "youdao" => return youdao(key, &language(source), &language(target), text),
-        _ => return Err("未知的翻译服务".into()),
+        _ => {
+            return Err(tr!(
+                "未知的翻译服务",
+                "Unknown translation service.",
+                "不明な翻訳サービスです。"
+            )
+            .into())
+        }
     };
     Ok(Request {
-        host,
+        host: host.into(),
+        port: 443,
+        secure: true,
         path,
         headers: format!("{auth}Content-Type: application/json; charset=UTF-8\r\n"),
         body: Some(payload.to_string()),
@@ -167,10 +234,20 @@ fn youdao(key: &str, from: &str, to: &str, text: &str) -> Result<Request, String
     let (app, secret) = key
         .split_once('|')
         .filter(|(app, secret)| !app.is_empty() && !secret.is_empty() && !secret.contains('|'))
-        .ok_or("有道智云密钥格式应为 应用ID|应用密钥")?;
+        .ok_or(tr!(
+            "有道智云密钥格式应为 应用ID|应用密钥",
+            "Youdao expects app ID|app secret.",
+            "Youdao の形式は アプリID|アプリシークレット です。"
+        ))?;
     let time = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(|_| "请检查系统时间")?
+        .map_err(|_| {
+            tr!(
+                "请检查系统时间",
+                "Check the system clock.",
+                "システム時刻を確認してください。"
+            )
+        })?
         .as_secs();
     let mut nonce = [0u8; 16];
     // The system RNG accepts a null algorithm handle with this flag.
@@ -183,12 +260,19 @@ fn youdao(key: &str, from: &str, to: &str, text: &str) -> Result<Request, String
         )
     } < 0
     {
-        return Err("无法生成有道请求随机数".into());
+        return Err(tr!(
+            "无法生成有道请求随机数",
+            "Could not generate a Youdao nonce.",
+            "Youdao リクエストの乱数を生成できません。"
+        )
+        .into());
     }
     let salt = format!("{:032x}", u128::from_be_bytes(nonce));
     let sign = youdao_sign(app, secret, text, &salt, time)?;
     Ok(Request {
-        host: "openapi.youdao.com",
+        host: "openapi.youdao.com".into(),
+        port: 443,
+        secure: true,
         path: "/api".to_owned(),
         headers: "Content-Type: application/x-www-form-urlencoded\r\n".into(),
         body: Some(format!(
@@ -206,10 +290,14 @@ fn youdao_sign(
     salt: &str,
     time: u64,
 ) -> Result<String, String> {
-    use std::fmt::Write;
     let length = text.chars().count();
     if length > 5000 {
-        return Err("有道每次限 5000 个字符，请分段翻译".into());
+        return Err(tr!(
+            "有道每次限 5000 个字符，请分段翻译",
+            "Youdao allows 5,000 characters. Split the text.",
+            "Youdao は 5,000 文字までです。分割してください。"
+        )
+        .into());
     }
     let input = if length > 20 {
         let start: String = text.chars().take(10).collect();
@@ -219,7 +307,13 @@ fn youdao_sign(
         text.to_owned()
     };
     let message = format!("{app}{input}{salt}{time}{secret}");
-    let len = u32::try_from(message.len()).map_err(|_| "有道签名参数过长")?;
+    sha256(&message)
+}
+
+fn sha256(message: &str) -> Result<String, String> {
+    use std::fmt::Write;
+    let len = u32::try_from(message.len())
+        .map_err(|_| tr!("参数过长", "Input is too long.", "入力が長すぎます。"))?;
     let mut hash = [0u8; 32];
     // SHA-256 pseudo-handle, unkeyed, with a fixed 32-byte output buffer.
     if unsafe {
@@ -234,7 +328,12 @@ fn youdao_sign(
         )
     } < 0
     {
-        return Err("无法生成有道请求签名".into());
+        return Err(tr!(
+            "无法计算 SHA-256 摘要",
+            "Could not compute SHA-256.",
+            "SHA-256 を計算できません。"
+        )
+        .into());
     }
     let mut hex = String::with_capacity(64);
     for b in hash {
@@ -249,10 +348,20 @@ fn translated_text(provider: &str, data: &Value) -> Result<String, String> {
             // MyMemory can return a service error with HTTP 200 and put a warning in translatedText.
             let status = &data["responseStatus"];
             if data["quotaFinished"] == true || status == 429 || status == "429" {
-                return Err("MyMemory 免费额度已用完，请稍后重试或切换服务".into());
+                return Err(tr!(
+                    "MyMemory 免费额度已用完，请稍后重试或切换服务",
+                    "MyMemory quota used up. Try later or switch services.",
+                    "MyMemory の無料枠を使い切りました。後で試すかサービスを変更してください。"
+                )
+                .into());
             }
             if status != 200 && status != "200" {
-                return Err("MyMemory 翻译失败，请检查语言或稍后重试".into());
+                return Err(tr!(
+                    "MyMemory 翻译失败，请检查语言或稍后重试",
+                    "MyMemory failed. Check languages or try later.",
+                    "MyMemory の翻訳に失敗しました。言語を確認するか後でお試しください。"
+                )
+                .into());
             }
             &data["responseData"]["translatedText"]
         }
@@ -263,21 +372,76 @@ fn translated_text(provider: &str, data: &Value) -> Result<String, String> {
             let code = &data["errorCode"];
             match code.as_u64().or_else(|| code.as_str()?.parse().ok()) {
                 Some(0) => &data["translation"][0],
-                Some(108 | 110 | 202) => return Err("请检查有道应用 ID、密钥和服务绑定".into()),
-                Some(206) => return Err("有道时间戳无效，请检查系统时间".into()),
-                Some(401) => return Err("有道账户余额不足".into()),
-                Some(411 | 412) => return Err("有道请求过于频繁，请稍后重试".into()),
-                Some(code) => return Err(format!("有道翻译失败（错误码 {code}）")),
-                None => return Err("有道返回的数据格式异常".into()),
+                Some(108 | 110 | 202) => {
+                    return Err(tr!(
+                        "请检查有道应用 ID、密钥和服务绑定",
+                        "Check the Youdao app ID, key and service link.",
+                        "Youdao のアプリ ID、キーとサービスの連携を確認してください。"
+                    )
+                    .into())
+                }
+                Some(206) => {
+                    return Err(tr!(
+                        "有道时间戳无效，请检查系统时间",
+                        "Invalid Youdao timestamp. Check the clock.",
+                        "Youdao の時刻が無効です。システム時刻を確認してください。"
+                    )
+                    .into())
+                }
+                Some(401) => {
+                    return Err(tr!(
+                        "有道账户余额不足",
+                        "Insufficient Youdao balance.",
+                        "Youdao の残高が不足しています。"
+                    )
+                    .into())
+                }
+                Some(411 | 412) => {
+                    return Err(tr!(
+                        "有道请求过于频繁，请稍后重试",
+                        "Too many Youdao requests. Try later.",
+                        "Youdao へのリクエストが多すぎます。後でお試しください。"
+                    )
+                    .into())
+                }
+                Some(code) => {
+                    return Err(trf!(
+                        "有道翻译失败（错误码 {code}）",
+                        "Youdao error {code}.",
+                        "Youdao エラー {code}。"
+                    ))
+                }
+                None => {
+                    return Err(tr!(
+                        "有道返回的数据格式异常",
+                        "Invalid Youdao response.",
+                        "Youdao の応答形式が無効です。"
+                    )
+                    .into())
+                }
             }
         }
-        _ => return Err("未知的翻译服务".into()),
+        _ => {
+            return Err(tr!(
+                "未知的翻译服务",
+                "Unknown translation service.",
+                "不明な翻訳サービスです。"
+            )
+            .into())
+        }
     };
     translated
         .as_str()
         .filter(|s| !s.trim().is_empty() && !s.contains('\0'))
         .map(str::to_owned)
-        .ok_or_else(|| "未收到有效译文，请稍后重试".into())
+        .ok_or_else(|| {
+            tr!(
+                "未收到有效译文，请稍后重试",
+                "No valid translation. Try later.",
+                "有効な訳文がありません。後でお試しください。"
+            )
+            .into()
+        })
 }
 
 #[cfg(test)]

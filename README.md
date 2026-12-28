@@ -1,15 +1,23 @@
 # MiniTranslation
 
-Windows 托盘翻译工具，使用 Rust、Win32 和系统自带的 WinHTTP。双击 Ctrl 唤出输入框，按 Enter 翻译，按 Ctrl + Enter 复制译文。
+MiniTranslation v0.4.0 是一款 Windows 托盘翻译工具，使用 Rust、Win32 和系统自带的 WinHTTP。双击 Ctrl 即可开始输入，按 Enter 翻译，按 Ctrl + Enter 复制译文。
 
 **中英互译优先查本地词典。** 词库独立于 exe，命中时无需联网或配置 API 密钥。没有安装对应词库、未命中或翻译其他语言时，程序会将原文发送到选定的在线服务。默认在线服务 MyMemory 免密钥。
 
 ## 开始使用
 
 1. 将 `dist\MiniTranslation.exe` 和同级的 `dictionaries` 文件夹放到固定目录，双击运行。只有源码时，先按[构建与测试](#构建与测试)生成程序。
-2. 输入 `apple`，按 Enter 查询。Shift + Enter 可换行。所有释义和候选译文直接列在结果区，较长时可滚动。单击任意一条即可复制这条内容，复制按钮或 Ctrl + Enter 默认复制首条，之后复制上次点选的条目。
-3. 按 Esc 或点击窗口外部即可隐藏翻译框。下次双击 Ctrl 或单击托盘图标即可打开。
-4. 点输入框右侧的齿轮或按 `Ctrl + ,` 打开设置。「常规」中可以选择翻译服务、目标语言和颜色主题。薄荷、海蓝、浅紫、夜色四种主题均可预览，点击「保存」保留选择。
+2. 双击 Ctrl 或单击托盘图标唤起翻译框。输入框会自动获得焦点并选中上次的文字，直接打字即可替换。输入 `apple`，按 Enter 查询。Shift + Enter 可换行。
+3. 所有释义和候选译文直接列在结果区，较长时可滚动。单击任意一条即可复制这条内容，复制按钮或 Ctrl + Enter 默认复制首条，之后复制上次点选的条目。
+4. 按 Esc 或点击窗口外部即可隐藏翻译框。点输入框右侧的齿轮或按 `Ctrl + ,` 打开设置。
+
+## 界面语言与设置
+
+在「设置 → 常规 → 界面语言」中选择简体中文（默认）、English 或日本語。选择后可立即预览，点「保存」后下次启动仍会使用所选语言，点「取消」则恢复原设置。**界面语言不影响翻译方向。**
+
+- 「常规」还可以设置唤起快捷键、开机自启动和划词翻译，并预览薄荷、海蓝、浅紫、夜色四种主题。
+- 「翻译」用于选择默认服务和目标语言、管理 API 密钥或接入[自定义 API](#自定义-api)。
+- 「关键词」用于编辑语言、服务和网页查询的快捷指令。「词库」可查看本地词典的安装状态。
 
 可在设置中或右键托盘图标切换「开机自启动」。它默认关闭，开启后在当前 Windows 用户登录时静默运行。移动程序后请在新位置重新开启。要彻底退出程序，在翻译窗口按 Ctrl + Q，或右键托盘图标选择「退出」。
 
@@ -65,6 +73,7 @@ python tools/download_dictionary.py
 | `fr>zh bonjour` | 明确指定法语译中文 |
 | `dl en 明天见` | 译成英语，本地查不到时使用 DeepL |
 | `youdao hello` | 先查本地词典，查不到时使用有道智云 |
+| `custom en>ja Good morning` | 用已配置的自定义 API 将英语译成日语 |
 | `yd hello` | 用浏览器打开有道词典，其他网页关键词有 `g` 谷歌翻译、`b` 百度翻译、`wiki` 中文维基百科 |
 | `\it works` | 翻译原文 `it works`，避免将开头的 `it` 识别为意大利语命令 |
 
@@ -72,7 +81,7 @@ python tools/download_dictionary.py
 
 支持 `zh` 中文、`en` 英语、`ja` 日语、`ko` 韩语、`fr` 法语、`de` 德语、`es` 西班牙语、`ru` 俄语、`it` 意大利语和 `pt` 葡萄牙语。
 
-在「设置 → 关键词」中每行填写一条规则。等号右侧可填语言代码、语言对、服务名或 HTTPS 地址。网址中放一个 `{q}`，程序会自动编码查询内容。
+在「设置 → 关键词」中每行填写一条规则。等号右侧可填语言代码、语言对、服务名或 HTTPS 地址。网址中放一个 `{q}`，程序会自动编码查询内容。如果以前已定义了 `custom` 关键词，原规则优先生效。将其改名后即可使用内置的 `custom` 指令。
 
 ```text
 英 = en
@@ -83,7 +92,7 @@ bing = https://www.bing.com/search?q={q}
 
 ## 翻译服务
 
-在「设置 → 常规」中选择默认服务，按需填写密钥并保存。清空密钥并保存即可移除对应凭据。各家支持的语言、额度和费用以服务商为准。
+在「设置 → 翻译」中选择默认服务和目标语言，按需填写密钥并保存。清空密钥并保存即可移除对应凭据。各家支持的语言、额度和费用以服务商为准。
 
 MyMemory 的首选译文有时会偏离语境。如果该次响应里还有同一句原文的其他译法，会一并列出，不会重新发送原文。
 
@@ -94,14 +103,43 @@ MyMemory 的首选译文有时会偏离语境。如果该次响应里还有同�
 | [DeepL](https://developers.deepl.com/docs/getting-started/auth) | `deepl` 或 `dl` | 完整 API 密钥，Free 密钥保留 `:fx` 后缀 |
 | [Google Cloud Translation](https://docs.cloud.google.com/translate/docs/authentication) | `google` | 启用 Basic v2 的项目 API 密钥 |
 | [微软 Azure Translator](https://learn.microsoft.com/zh-cn/azure/ai-services/translator/text-translation/reference/authentication) | `microsoft` | 全局单服务资源填密钥，区域或多服务资源还需填写区域 |
+| [自定义 API](#自定义-api) | `custom` | 支持 Bearer 密钥或通过 `{key}` 写入请求体，免认证服务可留空 |
 
 两段凭据用半角竖线分隔，中间不加空格。有道填 `应用ID|应用密钥`，微软的区域资源填 `密钥|区域`，例如 `密钥|eastasia`。
+
+### 自定义 API
+
+在「设置 → 翻译」中将默认服务选为「自定义 API」。程序使用 POST 发送 JSON，接收 JSON 响应。按接口文档填写以下四项后点「保存」。
+
+1. **接口地址**填写完整的 HTTPS 地址，例如 `https://example.com/translate`。请替换为实际接口，不要包含账号、密码、查询参数或 `#` 片段。仅限本机的 `localhost` 和 `127.0.0.1` 可使用 HTTP，可指定端口。
+2. **API 密钥**在免认证时可留空。填写后默认通过 `Authorization: Bearer` 请求头发送。如果接口要求把密钥放在 JSON 中，请在密钥栏填写密钥，并在模板内使用 `"api_key":"{key}"`。程序会改为在请求体中填入密钥。**请勿将真实密钥直接写进请求 JSON。**
+3. **请求 JSON**留空时使用下方默认模板。自定义模板必须在字符串值中包含 `{text}`，代表待译原文。`{source}` 和 `{target}` 分别代表源语言和目标语言代码。程序会自动处理原文中的引号和换行。
+4. **结果路径**留空时会自动识别 `translation`、`translatedText`、`translations` 等常见字段。也可用点号逐层指定字段和从 0 开始的数组下标，例如 `data.0.text`。路径指向字符串数组时，各条译文直接显示为候选项。
+
+默认请求模板如下。
+
+```json
+{"text":"{text}","source":"{source}","target":"{target}"}
+```
+
+输入 `custom en>ja Good morning` 并按 Enter，程序会发送以下请求体。
+
+```json
+{"text":"Good morning","source":"en","target":"ja"}
+```
+
+如果服务返回以下 JSON，结果路径可留空或填 `translation`。
+
+```json
+{"translation":"おはようございます"}
+```
 
 ## 隐私与权限
 
 - 输入时在本机解析关键词。提交后，本地词典命中的内容不会发给服务商。未命中时会自动联网，MyMemory 将文本作为 HTTPS 请求的查询参数。网页查询内容可能出现在浏览器历史记录中，请避免提交敏感信息。
 - 双击快捷键使用 Windows 原始输入，只跟踪目标键的状态和计时信息。程序不保存翻译历史。
-- 设置保存在 `%LOCALAPPDATA%\MiniTranslation\settings.json`，密钥保存在 Windows 凭据管理器的 `MiniTranslation/服务名` 通用凭据中。请勿把密钥写入关键词。
+- 设置保存在 `%LOCALAPPDATA%\MiniTranslation\settings.json`，包括明文的关键词、接口地址、请求模板和结果路径。请只在「API 密钥」栏填写密钥。程序使用 Windows 凭据管理器保存密钥，内置服务按服务名区分，自定义 API 按完整接口地址区分。
+- 使用自定义 API 时，程序会把待译原文及配置的密钥发送到指定接口。请仅使用可信服务。中英词典命中时不会发送请求。
 - 无需管理员权限。自启动使用当前用户的注册表 Run 项。移除程序前先关闭自启动并退出，再删除 exe。需要彻底清理时也可删除上述设置和凭据。
 
 ## 构建与测试

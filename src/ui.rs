@@ -27,6 +27,11 @@ pub const CANCEL: u32 = 121;
 pub const SAVE: u32 = 122;
 pub const OPEN_FOLDER: u32 = 123;
 pub const RESCAN: u32 = 124;
+pub const TRANSLATION: u32 = 125;
+pub const UI_LANGUAGE: u32 = 126;
+pub const ENDPOINT: u32 = 127;
+pub const TEMPLATE: u32 = 128;
+pub const RESPONSE_PATH: u32 = 129;
 
 const WIDTH: i32 = 460;
 const BASE: i32 = 54;
@@ -108,38 +113,45 @@ impl Ui {
             input_rows: Cell::new(1),
             result_rows: Cell::new(1),
         };
-        let themes = config::THEMES;
-        for (id, name) in [
-            (INPUT, ""),
-            (OPTIONS, "设置"),
-            (OUTPUT, ""),
-            (COPY, "复制译文"),
-            (GENERAL, "常规"),
-            (KEYWORDS, "关键词"),
-            (DICTIONARIES, "词库"),
-            (HOTKEY, ""),
-            (STARTUP, ""),
-            (SELECT_ENABLE, ""),
-            (SELECT_KEY, ""),
-            (THEME_0, themes[0].1),
-            (THEME_0 + 1, themes[1].1),
-            (THEME_0 + 2, themes[2].1),
-            (THEME_3, themes[3].1),
-            (SERVICE, ""),
-            (TARGET, ""),
-            (SECRET, ""),
-            (RESET, "恢复默认"),
-            (RULES, ""),
-            (OPEN_FOLDER, "打开词库目录"),
-            (RESCAN, "刷新"),
-            (CANCEL, "取消"),
-            (SAVE, "保存"),
+        // Creation order is also the native Tab order on each settings page.
+        for id in [
+            INPUT,
+            OPTIONS,
+            OUTPUT,
+            COPY,
+            GENERAL,
+            TRANSLATION,
+            KEYWORDS,
+            DICTIONARIES,
+            UI_LANGUAGE,
+            STARTUP,
+            THEME_0,
+            THEME_0 + 1,
+            THEME_0 + 2,
+            THEME_3,
+            HOTKEY,
+            SELECT_ENABLE,
+            SELECT_KEY,
+            SERVICE,
+            TARGET,
+            ENDPOINT,
+            SECRET,
+            TEMPLATE,
+            RESPONSE_PATH,
+            RESET,
+            RULES,
+            OPEN_FOLDER,
+            RESCAN,
+            CANCEL,
+            SAVE,
         ] {
             let multi = ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN;
             let (class, style) = match id {
                 INPUT => (w!("EDIT"), multi as u32),
                 OUTPUT => (w!("EDIT"), (multi | ES_READONLY) as u32 | WS_VSCROLL),
                 SECRET => (w!("EDIT"), (ES_PASSWORD | ES_AUTOHSCROLL) as u32),
+                ENDPOINT | RESPONSE_PATH => (w!("EDIT"), ES_AUTOHSCROLL as u32),
+                TEMPLATE => (w!("EDIT"), multi as u32 | WS_VSCROLL),
                 RULES => (
                     w!("EDIT"),
                     (multi | ES_AUTOHSCROLL) as u32 | WS_VSCROLL | WS_HSCROLL,
@@ -149,7 +161,7 @@ impl Ui {
             let item = CreateWindowExW(
                 0,
                 class,
-                wide(name).as_ptr(),
+                w!(""),
                 WS_CHILD | WS_TABSTOP | style,
                 0,
                 0,
@@ -161,22 +173,74 @@ impl Ui {
                 null(),
             );
             if item.is_null() {
-                return Err("无法初始化窗口控件".into());
+                return Err(tr!(
+                    "无法初始化窗口控件",
+                    "Cannot initialize controls.",
+                    "コントロールを初期化できません"
+                )
+                .into());
             }
             if id == INPUT {
                 SetWindowSubclass(item, Some(input_proc), 1, 0);
                 SendMessageW(item, EM_SETLIMITTEXT, 24000, 0);
             } else if id == OUTPUT {
                 SetWindowSubclass(item, Some(result_proc), 1, 0);
-            } else if id == SECRET {
+            } else if matches!(id, SECRET | ENDPOINT | RESPONSE_PATH) {
                 SendMessageW(item, EM_SETLIMITTEXT, 2048, 0);
-            } else if id == RULES {
+            } else if matches!(id, RULES | TEMPLATE) {
                 SendMessageW(item, EM_SETLIMITTEXT, 32000, 0);
             } else {
                 SetWindowSubclass(item, Some(button_proc), 1, 0);
             }
         }
+        ui.localize();
         Ok(ui)
+    }
+
+    pub unsafe fn localize(&self) {
+        // Pick the matching Windows UI font on the next layout.
+        let mut fonts = self.fonts.get();
+        fonts.dpi = 0;
+        self.fonts.set(fonts);
+        for (id, caption) in [
+            (OPTIONS, tr!("设置", "Settings", "設定")),
+            (GENERAL, tr!("常规", "General", "一般")),
+            (TRANSLATION, tr!("翻译", "Translation", "翻訳")),
+            (KEYWORDS, tr!("关键词", "Keywords", "キーワード")),
+            (DICTIONARIES, tr!("词库", "Dictionary", "辞書")),
+            (UI_LANGUAGE, i18n::current().name()),
+            (RESET, tr!("恢复默认", "Reset", "初期値に戻す")),
+            (
+                OPEN_FOLDER,
+                tr!("打开词库目录", "Open folder", "フォルダーを開く"),
+            ),
+            (RESCAN, tr!("刷新", "Refresh", "更新")),
+            (CANCEL, tr!("取消", "Cancel", "キャンセル")),
+            (SAVE, tr!("保存", "Save", "保存")),
+        ] {
+            self.set(id, caption);
+        }
+        for (i, theme) in config::THEMES.iter().enumerate() {
+            self.set(THEME_0 + i as u32, label(config::THEMES, theme.0));
+        }
+        for (id, cue) in [
+            (ENDPOINT, "https://example.com/translate"),
+            (
+                RESPONSE_PATH,
+                tr!(
+                    "留空自动识别，例如 data.0.text",
+                    "Auto if blank, e.g. data.0.text",
+                    "空欄で自動判別（例 data.0.text）"
+                ),
+            ),
+        ] {
+            SendMessageW(
+                self.item(id),
+                EM_SETCUEBANNER,
+                0,
+                wide(cue).as_ptr() as isize,
+            );
+        }
     }
 
     pub unsafe fn item(&self, id: u32) -> HWND {
@@ -186,7 +250,10 @@ impl Ui {
     pub unsafe fn set(&self, id: u32, value: &str) {
         let item = self.item(id);
         SetWindowTextW(item, wide(value).as_ptr());
-        if !matches!(id, INPUT | OUTPUT | SECRET | RULES) {
+        if !matches!(
+            id,
+            INPUT | OUTPUT | SECRET | RULES | ENDPOINT | TEMPLATE | RESPONSE_PATH
+        ) {
             InvalidateRect(item, null(), 0);
         }
     }
@@ -262,18 +329,38 @@ impl Ui {
             (r.origin, r.choices.len(), r.active + 1)
         };
         let hint = if count > 1 {
-            self.set(COPY, &format!("复制第 {active} 条"));
+            self.set(
+                COPY,
+                &trf!(
+                    "复制第 {active} 条",
+                    "Copy #{active}",
+                    "{active} 件目をコピー"
+                ),
+            );
             if copied {
-                format!("已复制第 {active} 条")
+                trf!(
+                    "已复制第 {active} 条",
+                    "Copied #{active}",
+                    "{active} 件目をコピーしました"
+                )
             } else {
-                format!("共 {count} 条，单击任一条复制")
+                trf!(
+                    "共 {count} 条，单击任一条复制",
+                    "{count} results · Click one to copy",
+                    "{count} 件・クリックでコピー"
+                )
             }
         } else {
-            self.set(COPY, "复制译文");
+            self.set(COPY, tr!("复制译文", "Copy", "コピー"));
             if copied {
-                "已复制译文".into()
+                tr!("已复制译文", "Copied", "コピーしました").into()
             } else {
-                "单击译文或按 Ctrl + Enter 复制".into()
+                tr!(
+                    "单击译文或按 Ctrl + Enter 复制",
+                    "Click or Ctrl + Enter to copy",
+                    "クリックか Ctrl + Enter でコピー"
+                )
+                .into()
             }
         };
         self.message(&format!("{origin}    ·    {hint}"), false);
@@ -312,6 +399,10 @@ impl Ui {
         };
         SendMessageW(output, EM_SETSEL, start, end as isize);
         true
+    }
+
+    pub fn custom(&self) -> bool {
+        PROVIDERS[self.api.get()].0 == "custom"
     }
 
     fn px(&self, n: i32) -> i32 {
@@ -395,7 +486,7 @@ impl Ui {
         let old = self.fonts.get();
         if self.dpi.get() != old.dpi {
             let fonts = Fonts::new(self);
-            for id in INPUT..=RESCAN {
+            for id in INPUT..=RESPONSE_PATH {
                 let font = match id {
                     INPUT => fonts.input,
                     OUTPUT => fonts.output,
@@ -419,20 +510,25 @@ impl Ui {
                 self.result_height() - 16,
             ),
             (COPY, WIDTH - 112, bottom, 100, 32),
-            (GENERAL, 298, 14, 76, 32),
-            (KEYWORDS, 380, 14, 78, 32),
-            (DICTIONARIES, 464, 14, 76, 32),
-            (HOTKEY, 120, 70, 186, 32),
-            (STARTUP, 448, 70, 86, 32),
-            (SELECT_ENABLE, 120, 115, 86, 32),
-            (SELECT_KEY, 347, 115, 187, 32),
-            (THEME_0, 120, 194, 94, 34),
-            (THEME_0 + 1, 226, 194, 94, 34),
-            (THEME_0 + 2, 332, 194, 94, 34),
-            (THEME_3, 438, 194, 96, 34),
-            (SERVICE, 120, 252, 166, 32),
-            (TARGET, 368, 252, 166, 32),
-            (SECRET, 130, 299, 392, 23),
+            (GENERAL, 188, 14, 76, 32),
+            (TRANSLATION, 267, 14, 94, 32),
+            (KEYWORDS, 364, 14, 84, 32),
+            (DICTIONARIES, 451, 14, 89, 32),
+            (UI_LANGUAGE, 128, 72, 176, 32),
+            (STARTUP, 454, 72, 86, 32),
+            (THEME_0, 128, 120, 97, 34),
+            (THEME_0 + 1, 233, 120, 97, 34),
+            (THEME_0 + 2, 338, 120, 97, 34),
+            (THEME_3, 443, 120, 97, 34),
+            (HOTKEY, 128, 188, 194, 32),
+            (SELECT_ENABLE, 128, 260, 86, 32),
+            (SELECT_KEY, 346, 260, 194, 32),
+            (SERVICE, 128, 70, 170, 32),
+            (TARGET, 378, 70, 162, 32),
+            (ENDPOINT, 137, 120, 392, 23),
+            (SECRET, 137, if self.custom() { 162 } else { 120 }, 392, 23),
+            (TEMPLATE, 137, 204, 395, 60),
+            (RESPONSE_PATH, 137, 284, 392, 23),
             (RESET, 444, 64, 96, 31),
             (RULES, 30, 141, 500, 204),
             (OPEN_FOLDER, 20, 306, 132, 34),
@@ -443,8 +539,12 @@ impl Ui {
             let show = match id {
                 INPUT | OPTIONS => !settings,
                 OUTPUT | COPY => !settings && self.expanded.get(),
-                CANCEL | SAVE | GENERAL | KEYWORDS | DICTIONARIES => settings,
-                SECRET => settings && page == GENERAL && self.api.get() != 0,
+                CANCEL | SAVE | GENERAL | TRANSLATION | KEYWORDS | DICTIONARIES => settings,
+                SERVICE | TARGET => settings && page == TRANSLATION,
+                SECRET => settings && page == TRANSLATION && self.api.get() != 0,
+                ENDPOINT | TEMPLATE | RESPONSE_PATH => {
+                    settings && page == TRANSLATION && self.custom()
+                }
                 RULES | RESET => settings && page == KEYWORDS,
                 OPEN_FOLDER | RESCAN => settings && page == DICTIONARIES,
                 _ => settings && page == GENERAL,

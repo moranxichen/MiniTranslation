@@ -84,7 +84,7 @@ impl Fonts {
                 name,
             )
         };
-        let font = w!("Microsoft YaHei UI");
+        let font = tr!(w!("Microsoft YaHei UI"), w!("Segoe UI"), w!("Yu Gothic UI"));
         Self {
             dpi: ui.dpi.get(),
             input: create(18, false, font),
@@ -184,7 +184,11 @@ impl Ui {
             self.fonts.get().output,
             self.palette().muted,
             self.rect(3, 0, 370, 26),
-            "输入或粘贴文本，按 Enter 翻译",
+            tr!(
+                "输入或粘贴文本，按 Enter 翻译",
+                "Type or paste text and press Enter",
+                "テキストを入力して Enter で翻訳"
+            ),
             DT_LEFT,
         );
         ReleaseDC(hwnd, dc);
@@ -258,7 +262,7 @@ impl Ui {
             dc,
             f.title,
             p.ink,
-            self.rect(54, 13, 180, 34),
+            self.rect(54, 13, 132, 34),
             "MiniTranslation",
             DT_LEFT,
         );
@@ -269,19 +273,43 @@ impl Ui {
                 f.bold,
                 p.ink,
                 self.rect(22, 68, 510, 30),
-                "中英离线词典",
+                tr!(
+                    "中英离线词典",
+                    "Offline Chinese–English dictionaries",
+                    "中国語・英語のオフライン辞書"
+                ),
                 DT_LEFT,
             );
             note(
                 22,
                 100,
                 516,
-                "输入或划词时先查本地。未收录的内容会交给所选在线服务。",
+                tr!(
+                    "输入或划词时先查本地。未收录的内容会交给所选在线服务。",
+                    "Only missing entries go to your translation service.",
+                    "辞書にない項目だけを選択した翻訳サービスに送信します。"
+                ),
             );
             let (en, zh) = self.dictionary_counts.get();
             for (y, title, count) in [
-                (139, "英译中    ·    ECDICT", en),
-                (196, "中译英    ·    CC-CEDICT", zh),
+                (
+                    139,
+                    tr!(
+                        "英译中    ·    ECDICT",
+                        "English → Chinese    ·    ECDICT",
+                        "英語 → 中国語    ·    ECDICT"
+                    ),
+                    en,
+                ),
+                (
+                    196,
+                    tr!(
+                        "中译英    ·    CC-CEDICT",
+                        "Chinese → English    ·    CC-CEDICT",
+                        "中国語 → 英語    ·    CC-CEDICT"
+                    ),
+                    zh,
+                ),
             ] {
                 panel(
                     dc,
@@ -292,9 +320,14 @@ impl Ui {
                 );
                 label(34, y + 8, 270, title);
                 let status = if count == 0 {
-                    "未安装或文件不可用".to_owned()
+                    tr!(
+                        "未安装或文件不可用",
+                        "Not installed or unreadable",
+                        "未登録または読み込み不可"
+                    )
+                    .to_owned()
                 } else {
-                    format!("{count} 个词条")
+                    trf!("{count} 个词条", "{count} entries", "{count} 件")
                 };
                 text(
                     dc,
@@ -309,67 +342,203 @@ impl Ui {
                 22,
                 255,
                 516,
-                "词库与程序分开存放。把词库包内的文件放入下方目录即可生效。",
+                tr!(
+                    "词库与程序分开存放。把词库包内的文件放入下方目录即可生效。",
+                    "Put the dictionary files in the folder below to install them.",
+                    "下のフォルダーに辞書ファイルを入れると使用できます。"
+                ),
             );
-            note(22, 277, 516, "英译中使用 en-zh.mtd，中译英使用 zh-en.mtd。");
+            note(
+                22,
+                277,
+                516,
+                tr!(
+                    "英译中使用 en-zh.mtd，中译英使用 zh-en.mtd。",
+                    "English to Chinese uses en-zh.mtd. Chinese to English uses zh-en.mtd.",
+                    "英中辞書は en-zh.mtd、中英辞書は zh-en.mtd です。"
+                ),
+            );
         } else if self.page.get() == KEYWORDS {
             text(
                 dc,
                 f.bold,
                 p.ink,
                 self.rect(22, 64, 312, 30),
-                "自定义关键词",
+                tr!("自定义关键词", "Custom keywords", "キーワードの設定"),
                 DT_LEFT,
             );
             note(
                 22,
                 95,
                 518,
-                "每行一条，可填语言、语言对、服务名或带 {q} 的 HTTPS 网址。",
+                tr!(
+                    "每行一条，可填语言、语言对、服务名或带 {q} 的 HTTPS 网址。",
+                    "One rule per line. Use a language, pair, service or HTTPS URL with {q}.",
+                    "各行に言語、言語ペア、サービス名、または {q} を含む HTTPS URL を指定。"
+                ),
             );
             panel(dc, self.rect(20, 129, 520, 228), p.base, p.line, self.px(8));
-        } else {
-            label(22, 70, 96, "唤起快捷键");
-            label(346, 70, 100, "开机自启动");
-            label(22, 115, 94, "划词翻译");
-            label(252, 115, 95, "划词快捷键");
-            note(
-                22,
-                151,
-                516,
-                "启用后按划词快捷键翻译选区。本地查不到时会将原文发送到在线服务。",
-            );
-            fill(dc, self.rect(20, 181, 520, 1), p.line);
-            label(22, 195, 96, "颜色主题");
-            fill(dc, self.rect(20, 240, 520, 1), p.line);
-            label(22, 252, 96, "默认服务");
-            label(300, 252, 66, "译成");
-            if self.api.get() == 0 {
-                panel(dc, self.rect(20, 299, 520, 56), p.tint, p.tint, self.px(7));
+        } else if self.page.get() == TRANSLATION {
+            label(22, 70, 102, tr!("默认服务", "Service", "翻訳サービス"));
+            label(311, 70, 64, tr!("译成", "Target", "訳文"));
+            let field = |y, h, title: &str| {
+                label(22, y, 103, title);
+                panel(dc, self.rect(128, y, 412, h), p.base, p.line, self.px(7));
+            };
+            let key_label = tr!("API 密钥", "API key", "API キー");
+            if self.custom() {
+                field(114, 34, tr!("接口地址", "Endpoint", "API の URL"));
+                field(156, 34, key_label);
+                field(198, 72, tr!("请求 JSON", "JSON body", "送信 JSON"));
+                field(278, 34, tr!("结果路径", "Result path", "結果パス"));
+                note(
+                    22,
+                    315,
+                    518,
+                    tr!(
+                    "POST 请求可用 {text}、{source}、{target}，分别代表原文、源语言和目标语言。",
+                    "POST body variables are {text}, {source} and {target}.",
+                    "POST 本文には {text}、{source}、{target} が使えます。"),
+                );
+                note(
+                    22,
+                    337,
+                    518,
+                    tr!(
+                        "密钥可选，默认使用 Bearer。若接口要求在正文传密钥，请填 {key}。",
+                        "Optional key uses Bearer unless the body includes {key}.",
+                        "キーは任意です。本文に {key} がない場合は Bearer 認証を使います。"
+                    ),
+                );
+            } else {
+                if self.api.get() != 0 {
+                    field(114, 34, key_label);
+                    let help = match PROVIDERS[self.api.get()].0 {
+                        "youdao" => tr!(
+                            "填写 应用ID|应用密钥，用英文竖线分隔。清空后保存可删除。",
+                            "Enter appID|secret. Clear and save to remove.",
+                            "アプリ ID|シークレット を入力。空欄で保存すると削除されます。"
+                        ),
+                        "microsoft" => tr!(
+                            "填写密钥，区域资源填 密钥|区域。清空后保存可删除。",
+                            "Use key or key|region. Clear and save to remove.",
+                            "キーまたは キー|リージョン を入力。空欄で保存すると削除されます。"
+                        ),
+                        _ => tr!(
+                            "填写当前服务的 API 密钥。清空后保存可删除。",
+                            "Enter the service API key. Clear and save to remove.",
+                            "API キーを入力。空欄で保存すると削除されます。"
+                        ),
+                    };
+                    note(22, 154, 518, help);
+                } else {
+                    panel(dc, self.rect(20, 114, 520, 66), p.tint, p.tint, self.px(7));
+                    text(
+                        dc,
+                        f.body,
+                        p.accent,
+                        self.rect(34, 121, 480, 24),
+                        tr!(
+                            "MyMemory    ·    在线翻译，免密钥",
+                            "MyMemory    ·    No API key required",
+                            "MyMemory    ·    API キー不要"
+                        ),
+                        DT_LEFT,
+                    );
+                    note(
+                        34,
+                        146,
+                        486,
+                        tr!(
+                            "每次最多 500 字节。请勿提交敏感内容。",
+                            "Up to 500 bytes per request. Avoid sending sensitive data.",
+                            "1 回 500 バイトまで。機密情報は入力しないでください。"
+                        ),
+                    );
+                }
+                fill(dc, self.rect(20, 201, 520, 1), p.line);
                 text(
                     dc,
-                    f.body,
-                    p.accent,
-                    self.rect(34, 303, 480, 23),
-                    "MyMemory    ·    在线翻译，免密钥",
+                    f.bold,
+                    p.ink,
+                    self.rect(22, 216, 510, 32),
+                    tr!("翻译顺序", "How translation works", "翻訳の流れ"),
                     DT_LEFT,
                 );
                 note(
-                    34,
-                    326,
-                    486,
-                    "本地词库未命中时使用，每次最多 500 字节。请勿提交敏感内容。",
+                    22,
+                    250,
+                    516,
+                    tr!(
+                        "智能互译会将中文译成英语，其他语言译成中文。",
+                        "Auto translates Chinese into English and other languages into Chinese.",
+                        "自動切替では中国語を英語に、その他の言語を中国語に翻訳します。"
+                    ),
                 );
-            } else {
-                label(22, 294, 92, "API 密钥");
-                panel(dc, self.rect(120, 293, 414, 34), p.base, p.line, self.px(7));
-                let help = match PROVIDERS[self.api.get()].0 {
-                    "youdao" => "请填写 应用ID|应用密钥，用英文竖线分隔。清空后保存可删除。",
-                    "microsoft" => "请填写密钥，区域资源填 密钥|区域。清空后保存可删除。",
-                    _ => "请填写当前服务的 API 密钥。清空后保存可删除。",
-                };
-                note(22, 332, 518, help);
+                note(
+                    22,
+                    275,
+                    516,
+                    tr!(
+                        "中英互译先查本地词库，未命中时才将原文发送给默认服务。",
+                        "Chinese–English lookups use the dictionary first, then the service above.",
+                        "中英・英中は辞書を優先し、見つからない場合のみサービスに送信します。"
+                    ),
+                );
+                note(
+                    22,
+                    315,
+                    516,
+                    tr!(
+                        "使用自己的翻译接口时，在「默认服务」中选择「自定义 API」。",
+                        "Choose Custom API in Service to connect your own JSON endpoint.",
+                        "独自の JSON API を使うには翻訳サービスで「カスタム API」を選びます。"
+                    ),
+                );
             }
+        } else {
+            label(22, 72, 103, tr!("界面语言", "Language", "表示言語"));
+            label(
+                325,
+                72,
+                127,
+                tr!("开机自启动", "Start at sign-in", "ログイン時に起動"),
+            );
+            label(22, 120, 103, tr!("颜色主题", "Theme", "テーマ"));
+            fill(dc, self.rect(20, 171, 520, 1), p.line);
+            label(22, 188, 103, tr!("唤起快捷键", "Open window", "起動キー"));
+            note(
+                22,
+                222,
+                516,
+                tr!(
+                    "点击快捷键后按一个键设为双击，或按下组合键。",
+                    "Click the shortcut, then press one key for a double tap or a key combination.",
+                    "ボタンをクリックし、2 回押すキーを 1 回、またはキーの組み合わせを入力。"
+                ),
+            );
+            label(22, 260, 103, tr!("划词翻译", "Selection", "選択翻訳"));
+            label(238, 260, 105, tr!("划词快捷键", "Shortcut", "選択キー"));
+            note(
+                22,
+                300,
+                516,
+                tr!(
+                    "启用后，选中其他应用中的文字，按划词快捷键翻译。",
+                    "Select text in another app and press the selection shortcut to translate.",
+                    "他のアプリでテキストを選択し、選択キーを押すと翻訳できます。"
+                ),
+            );
+            note(
+                22,
+                323,
+                516,
+                tr!(
+                    "本地查不到时会将原文发送给所选的翻译服务。",
+                    "Text missing from the dictionary is sent to your translation service.",
+                    "辞書にないテキストは選択した翻訳サービスに送信されます。"
+                ),
+            );
         }
         fill(dc, self.rect(20, 365, 520, 1), p.line);
         self.hint(dc, p, self.rect(20, FOOTER, 338, 34));
@@ -385,13 +554,13 @@ impl Ui {
         let disabled = info.itemState & ODS_DISABLED != 0;
         let hover = !GetPropW(info.hwndItem, w!("hover")).is_null() && !disabled;
         let focus = info.itemState & ODS_FOCUS != 0;
-        let menu = matches!(id, TARGET | SERVICE);
+        let menu = matches!(id, TARGET | SERVICE | UI_LANGUAGE);
         let theme = matches!(id, THEME_0..=THEME_3);
         let recording = self.recording.get() == id;
         let title = self.text(id);
         let selected = match id {
-            GENERAL | KEYWORDS | DICTIONARIES => self.page.get() == id,
-            STARTUP | SELECT_ENABLE => title == "已开启",
+            GENERAL | TRANSLATION | KEYWORDS | DICTIONARIES => self.page.get() == id,
+            STARTUP | SELECT_ENABLE => title == settings::on_off(true),
             THEME_0..=THEME_3 => (id - THEME_0) as usize == self.theme.get(),
             _ => recording,
         };
@@ -404,7 +573,7 @@ impl Ui {
             (p.tint, p.accent)
         } else if id == OPTIONS {
             (p.base, p.accent)
-        } else if matches!(id, GENERAL | KEYWORDS | DICTIONARIES | RESET) {
+        } else if matches!(id, GENERAL | TRANSLATION | KEYWORDS | DICTIONARIES | RESET) {
             (p.base, p.muted)
         } else {
             (p.surface, p.ink)

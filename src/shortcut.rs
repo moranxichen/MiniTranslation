@@ -122,11 +122,21 @@ impl Shortcut {
     pub fn from_press(vk: u16, mods: u32) -> Result<Self, String> {
         let key = canonical(vk);
         if key_name(key).is_none() || mods & !(MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_WIN) != 0 {
-            return Err("不支持这个按键，请换一个".into());
+            return Err(tr!(
+                "不支持这个按键，请换一个",
+                "Unsupported key. Try another one.",
+                "別のキーを選んでください"
+            )
+            .into());
         }
         if let Some(&(own, _, _)) = MODIFIERS.iter().find(|&&(_, k, _)| k == key) {
             if mods & !own != 0 {
-                return Err("组合键还需要一个普通按键".into());
+                return Err(tr!(
+                    "组合键还需要一个普通按键",
+                    "Add a non-modifier key.",
+                    "修飾キー以外のキーも押してください"
+                )
+                .into());
             }
             return Ok(Self::Double(key));
         }
@@ -138,7 +148,11 @@ impl Shortcut {
     }
 
     pub fn parse(s: &str) -> Result<Self, String> {
-        let invalid = "快捷键格式无效，请重新设置";
+        let invalid = tr!(
+            "快捷键格式无效，请重新设置",
+            "Invalid shortcut. Set it again.",
+            "ショートカットが無効です。再設定してください"
+        );
         let (prefix, name) = s.rsplit_once('+').ok_or(invalid)?;
         let key = parse_key(name.trim()).ok_or(invalid)?;
         if prefix.trim().eq_ignore_ascii_case("Double") {
@@ -180,7 +194,10 @@ impl Shortcut {
 
     pub fn label(self) -> String {
         match self {
-            Self::Double(key) => format!("双击 {}", key_name(key).unwrap_or_default()),
+            Self::Double(key) => {
+                let name = key_name(key).unwrap_or_default();
+                trf!("双击 {name}", "Double-tap {name}", "{name} を 2 回押す")
+            }
             Self::Chord(..) => self.serialize().replace('+', " + "),
         }
     }
@@ -216,7 +233,12 @@ impl Hotkey {
 
     pub fn register(hwnd: HWND) -> Result<(), String> {
         if !Self::set_device(hwnd, RIDEV_INPUTSINK) {
-            return Err("双击快捷键注册失败，请从托盘打开翻译窗口".into());
+            return Err(tr!(
+                "双击快捷键注册失败，请从托盘打开翻译窗口",
+                "Could not register the shortcut. Open the translator from the system tray.",
+                "ショートカットを登録できません。通知領域から翻訳画面を開いてください"
+            )
+            .into());
         }
         Ok(())
     }

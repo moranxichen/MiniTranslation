@@ -27,6 +27,7 @@ pub const PROVIDERS: &[(&str, &str)] = &[
     ("deepl", "DeepL"),
     ("google", "Google"),
     ("microsoft", "微软翻译"),
+    ("custom", "自定义 API"),
 ];
 
 fn service_id(code: &str) -> bool {
@@ -89,25 +90,48 @@ impl Rules {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let error = |msg: &str| format!("关键词第 {} 行，{msg}", index + 1);
-            let (key, value) = line
-                .split_once('=')
-                .ok_or_else(|| error("请使用「关键词 = 规则」"))?;
+            let number = index + 1;
+            let error = |msg: &str| {
+                trf!(
+                    "关键词第 {number} 行，{msg}",
+                    "Line {number} · {msg}",
+                    "{number} 行目　{msg}"
+                )
+            };
+            let (key, value) = line.split_once('=').ok_or_else(|| {
+                error(tr!(
+                    "请使用「关键词 = 规则」",
+                    "Use keyword = rule",
+                    "「キーワード = ルール」と入力してください"
+                ))
+            })?;
             let (key, value) = (key.trim(), value.trim());
             if key.is_empty()
                 || !key
                     .chars()
                     .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
             {
-                return Err(error("关键词只能包含文字、数字、连字符和下划线"));
+                return Err(error(tr!(
+                    "关键词只能包含文字、数字、连字符和下划线",
+                    "Use only letters, numbers, - and _",
+                    "文字、数字、-、_ のみ使用できます"
+                )));
             }
-            if language(key) || service_id(key) || aliases.contains_key(key) {
-                return Err(error("关键词重复或已被内置命令占用"));
+            // Older profiles could define a "custom" alias. resolve() checks
+            // user aliases first, so it still takes precedence over the provider.
+            if language(key) || (key != "custom" && service_id(key)) || aliases.contains_key(key) {
+                return Err(error(tr!(
+                    "关键词重复或已被内置命令占用",
+                    "Keyword already in use",
+                    "このキーワードは既に使用されています"
+                )));
             }
             if direction(value).is_none() && !service_id(value) && !web_template(value) {
-                return Err(error(
-                    "请填语言代码、语言对、服务名或带一个 {q} 的 HTTPS 网址",
-                ));
+                return Err(error(tr!(
+                    "请填语种、语言对、服务或含 {q} 的 HTTPS 网址",
+                    "Use en, en>zh, a service or HTTPS URL with {q}",
+                    "en、en>zh、サービス名、{q} 付き HTTPS URL などを指定"
+                )));
             }
             aliases.insert(key.to_owned(), value.to_owned());
         }

@@ -1,14 +1,39 @@
-use crate::query::{Rules, DEFAULT_RULES, LANGUAGES, PROVIDERS};
 use crate::shortcut::Shortcut;
+use crate::{
+    i18n,
+    query::{Rules, DEFAULT_RULES, LANGUAGES, PROVIDERS},
+};
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, VK_D, VK_T};
 
 pub fn label(items: &[(&str, &'static str)], id: &str) -> &'static str {
-    items
+    let zh = items
         .iter()
         .find(|(code, _)| id == *code)
-        .map_or("智能互译", |(_, name)| *name)
+        .map_or("智能互译", |(_, name)| *name);
+    match id {
+        "auto" => tr!(zh, "Auto", "自動切替"),
+        "zh" => tr!(zh, "Chinese", "中国語"),
+        "en" => tr!(zh, "English", "英語"),
+        "ja" => tr!(zh, "Japanese", "日本語"),
+        "ko" => tr!(zh, "Korean", "韓国語"),
+        "fr" => tr!(zh, "French", "フランス語"),
+        "de" => tr!(zh, "German", "ドイツ語"),
+        "es" => tr!(zh, "Spanish", "スペイン語"),
+        "ru" => tr!(zh, "Russian", "ロシア語"),
+        "it" => tr!(zh, "Italian", "イタリア語"),
+        "pt" => tr!(zh, "Portuguese", "ポルトガル語"),
+        "microsoft" => tr!(zh, "Microsoft", "Microsoft"),
+        "youdao" => tr!(zh, "Youdao", "有道翻訳"),
+        "custom" => tr!(zh, "Custom API", "カスタム API"),
+        "local" => tr!("本地词典", "Offline", "オフライン辞書"),
+        "mint" => tr!(zh, "Mint", "ミント"),
+        "ocean" => tr!(zh, "Ocean", "オーシャン"),
+        "lilac" => tr!(zh, "Lilac", "ライラック"),
+        "night" => tr!(zh, "Night", "ダーク"),
+        _ => zh,
+    }
 }
 
 pub const THEMES: &[(&str, &str)] = &[
@@ -54,14 +79,28 @@ impl Keys {
 
     pub fn validate(&self) -> Result<(), String> {
         if self.enabled && self.launcher == self.selection {
-            return Err("划词和唤起快捷键不能相同".into());
+            return Err(tr!(
+                "划词和唤起快捷键不能相同",
+                "Use two different shortcuts.",
+                "起動と選択翻訳には別のキーを指定してください"
+            )
+            .into());
         }
         Ok(())
     }
 }
 
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct CustomApi {
+    pub endpoint: String,
+    pub template: String,
+    pub path: String,
+}
+
 pub struct Config {
     pub provider: usize,
+    pub custom: CustomApi,
+    pub language: i18n::Language,
     pub target: usize,
     pub keys: Keys,
     pub theme: usize,
@@ -73,6 +112,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             provider: 0,
+            custom: CustomApi::default(),
+            language: i18n::Language::default(),
             target: 0,
             keys: Keys::default(),
             theme: 0,
@@ -92,15 +133,35 @@ impl Config {
     }
 
     fn path() -> Result<PathBuf, String> {
-        let base = std::env::var_os("LOCALAPPDATA").ok_or("无法获取用户配置目录")?;
+        let base = std::env::var_os("LOCALAPPDATA").ok_or(tr!(
+            "无法获取用户配置目录",
+            "Settings folder not found.",
+            "設定フォルダーが見つかりません"
+        ))?;
         Ok(PathBuf::from(base)
             .join("MiniTranslation")
             .join("settings.json"))
     }
 
     fn parse(data: &str) -> Result<Self, String> {
-        let value: Value = serde_json::from_str(data).map_err(|_| "settings.json 格式错误")?;
+        let value: Value = serde_json::from_str(data).map_err(|_| {
+            tr!(
+                "settings.json 格式错误",
+                "Invalid settings.json",
+                "settings.json の形式が正しくありません"
+            )
+        })?;
         let keywords = value["keywords"].as_str().unwrap_or(DEFAULT_RULES);
+        let language = i18n::LANGUAGES
+            .into_iter()
+            .find(|lang| value["ui_language"] == lang.code())
+            .unwrap_or_default();
+        let field = |name: &str| {
+            value["custom_api"][name]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        };
         let provider = PROVIDERS
             .iter()
             .position(|(code, _)| value["provider"] == *code)
@@ -111,6 +172,12 @@ impl Config {
             .map_or(0, |i| i + 1);
         Ok(Self {
             provider,
+            language,
+            custom: CustomApi {
+                endpoint: field("endpoint"),
+                template: field("template"),
+                path: field("path"),
+            },
             target,
             keys: Keys::parse(&value),
             theme: THEMES
@@ -126,13 +193,24 @@ impl Config {
         match fs::read_to_string(Self::path()?) {
             Ok(data) => Self::parse(&data),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(_) => Err("无法读取 settings.json".into()),
+            Err(_) => Err(tr!(
+                "无法读取 settings.json",
+                "Cannot read settings.json",
+                "settings.json を読み込めません"
+            )
+            .into()),
         }
     }
 
     fn serialized(&self) -> String {
         json!({
             "provider": PROVIDERS[self.provider].0, "target": self.target_code(),
+            "ui_language": self.language.code(),
+            "custom_api": {
+                "endpoint": self.custom.endpoint,
+                "template": self.custom.template,
+                "path": self.custom.path,
+            },
             "launcher": self.keys.launcher.serialize(),
             "selection_enabled": self.keys.enabled,
             "selection_shortcut": self.keys.selection.serialize(),
@@ -147,7 +225,14 @@ impl Config {
         fs::create_dir_all(path.parent().unwrap())
             .and_then(|_| fs::write(&tmp, self.serialized()))
             .and_then(|_| fs::rename(tmp, path))
-            .map_err(|_| "无法保存设置，请检查用户目录写入权限".into())
+            .map_err(|_| {
+                tr!(
+                    "无法保存设置，请检查用户目录写入权限",
+                    "Cannot write to the settings folder.",
+                    "設定フォルダーに書き込めません"
+                )
+                .into()
+            })
     }
 }
 

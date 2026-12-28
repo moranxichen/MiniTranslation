@@ -12,10 +12,31 @@ use windows::Win32::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor, GetForegroundWindow, GA_ROOT};
 
-const UNSUPPORTED: &str = "此应用无法读取选区，请复制后手动粘贴翻译";
-const CHANGED: &str = "焦点已切换，请重新选中文字后再试";
-const EMPTY: &str = "请先选中要翻译的文字";
 const MAX_UNITS: usize = 12_000;
+
+fn unsupported() -> &'static str {
+    tr!(
+        "此应用无法读取选区，请复制后手动粘贴翻译",
+        "Can't read the selection here. Copy and paste the text.",
+        "選択範囲を読み取れません。コピーして貼り付けてください"
+    )
+}
+
+fn changed() -> &'static str {
+    tr!(
+        "焦点已切换，请重新选中文字后再试",
+        "Focus changed. Select the text again.",
+        "フォーカスが移動しました。もう一度選択してください"
+    )
+}
+
+fn empty() -> &'static str {
+    tr!(
+        "请先选中要翻译的文字",
+        "Select the text to translate first.",
+        "翻訳するテキストを選択してください"
+    )
+}
 
 struct Apartment;
 
@@ -28,7 +49,7 @@ impl Drop for Apartment {
 
 fn check_foreground(window: isize) -> Result<(), String> {
     if window == 0 || unsafe { GetForegroundWindow() } as isize != window {
-        return Err(CHANGED.into());
+        return Err(changed().into());
     }
     Ok(())
 }
@@ -41,16 +62,21 @@ unsafe fn focused_pattern(
     focus: &IUIAutomationElement,
     foreground: isize,
 ) -> Result<IUIAutomationTextPattern, String> {
-    let walker = uia.RawViewWalker().map_err(|_| UNSUPPORTED)?;
+    let walker = uia.RawViewWalker().map_err(|_| unsupported())?;
     let mut element = focus.clone();
     let mut nearest = None;
     for _ in 0..20 {
         if element
             .CurrentIsPassword()
-            .map_err(|_| UNSUPPORTED)?
+            .map_err(|_| unsupported())?
             .as_bool()
         {
-            return Err("密码框不支持划词翻译".into());
+            return Err(tr!(
+                "密码框不支持划词翻译",
+                "Password fields can't be translated.",
+                "パスワード欄の内容は翻訳できません"
+            )
+            .into());
         }
         if nearest.is_none() {
             nearest = element
@@ -59,11 +85,11 @@ unsafe fn focused_pattern(
         }
         let handle = element
             .CurrentNativeWindowHandle()
-            .map_err(|_| UNSUPPORTED)?
+            .map_err(|_| unsupported())?
             .0;
         if !handle.is_null() {
             if GetAncestor(handle, GA_ROOT) as isize != foreground {
-                return Err(CHANGED.into());
+                return Err(changed().into());
             }
             if let Some(pattern) = nearest {
                 return Ok(pattern);
@@ -72,22 +98,29 @@ unsafe fn focused_pattern(
                 break;
             }
         }
-        element = walker.GetParentElement(&element).map_err(|_| UNSUPPORTED)?;
+        element = walker
+            .GetParentElement(&element)
+            .map_err(|_| unsupported())?;
     }
-    Err(UNSUPPORTED.into())
+    Err(unsupported().into())
 }
 
 fn validate(units: &[u16]) -> Result<String, String> {
     if units.len() > MAX_UNITS {
-        return Err("选中的文字过长，请分段翻译".into());
+        return Err(tr!(
+            "选中的文字过长，请分段翻译",
+            "Selection too long. Translate a shorter section.",
+            "選択範囲が長すぎます。分割して翻訳してください"
+        )
+        .into());
     }
     if units.contains(&0) {
-        return Err(UNSUPPORTED.into());
+        return Err(unsupported().into());
     }
-    let value = String::from_utf16(units).map_err(|_| UNSUPPORTED)?;
+    let value = String::from_utf16(units).map_err(|_| unsupported())?;
     let value = value.trim();
     if value.is_empty() {
-        return Err(EMPTY.into());
+        return Err(empty().into());
     }
     Ok(value.to_owned())
 }
@@ -98,33 +131,40 @@ pub fn selected_text(foreground: isize) -> Result<String, String> {
     unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED)
             .ok()
-            .map_err(|_| UNSUPPORTED)?;
+            .map_err(|_| unsupported())?;
         let _apartment = Apartment;
         let uia: IUIAutomation2 = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
-            .map_err(|_| UNSUPPORTED)?;
+            .map_err(|_| unsupported())?;
         let _ = uia.SetConnectionTimeout(1500);
         let _ = uia.SetTransactionTimeout(2000);
-        let focus = uia.GetFocusedElement().map_err(|_| UNSUPPORTED)?;
+        let focus = uia.GetFocusedElement().map_err(|_| unsupported())?;
         let pattern = focused_pattern(&uia, &focus, foreground)?;
-        let ranges = pattern.GetSelection().map_err(|_| UNSUPPORTED)?;
-        match ranges.Length().map_err(|_| UNSUPPORTED)? {
-            0 => return Err(EMPTY.into()),
+        let ranges = pattern.GetSelection().map_err(|_| unsupported())?;
+        match ranges.Length().map_err(|_| unsupported())? {
+            0 => return Err(empty().into()),
             1 => (),
-            _ => return Err("请只选择一段连续的文字".into()),
+            _ => {
+                return Err(tr!(
+                    "请只选择一段连续的文字",
+                    "Select a single continuous passage.",
+                    "連続したテキストを 1 か所だけ選択してください"
+                )
+                .into())
+            }
         }
         check_foreground(foreground)?;
-        let range = ranges.GetElement(0).map_err(|_| UNSUPPORTED)?;
+        let range = ranges.GetElement(0).map_err(|_| unsupported())?;
         // One extra code unit distinguishes an oversized selection from a valid one.
         let text = range
             .GetText((MAX_UNITS + 1) as i32)
-            .map_err(|_| UNSUPPORTED)?;
-        let current = uia.GetFocusedElement().map_err(|_| CHANGED)?;
+            .map_err(|_| unsupported())?;
+        let current = uia.GetFocusedElement().map_err(|_| changed())?;
         if !uia
             .CompareElements(&focus, &current)
-            .map_err(|_| CHANGED)?
+            .map_err(|_| changed())?
             .as_bool()
         {
-            return Err(CHANGED.into());
+            return Err(changed().into());
         }
         check_foreground(foreground)?;
         validate(&text)

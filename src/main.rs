@@ -1,5 +1,8 @@
 #![windows_subsystem = "windows"]
 
+#[macro_use]
+mod i18n;
+mod activation;
 mod config;
 mod dictionary;
 mod query;
@@ -101,7 +104,13 @@ impl App {
         let choice = popup(
             hwnd,
             point,
-            &["打开翻译", "设置与关键词", "开机自启动", "", "退出"],
+            &[
+                tr!("打开翻译", "Open translator", "翻訳を開く"),
+                tr!("设置与关键词", "Settings", "設定"),
+                tr!("开机自启动", "Start at sign-in", "ログイン時に起動"),
+                "",
+                tr!("退出", "Quit", "終了"),
+            ],
             selected,
         );
         PostMessageW(hwnd, WM_NULL, 0, 0);
@@ -125,12 +134,12 @@ impl App {
     unsafe fn show(&self) {
         let ui = &self.ui;
         ui.layout(IsWindowVisible(ui.hwnd) == 0);
-        ShowWindow(ui.hwnd, SW_SHOW);
-        SetForegroundWindow(ui.hwnd);
-        if !ui.settings.get() {
-            SetFocus(ui.item(INPUT));
-            SendMessageW(ui.item(INPUT), EM_SETSEL, 0, -1);
-        }
+        let input = if ui.settings.get() {
+            null_mut()
+        } else {
+            ui.item(INPUT)
+        };
+        activation::show(ui.hwnd, input);
     }
 
     unsafe fn hide(&self) {
@@ -168,7 +177,11 @@ impl App {
                     .next()
                     .unwrap_or("");
                 (
-                    format!("{keyword}    ·    按 Enter 在浏览器中打开 {host}"),
+                    trf!(
+                        "{keyword}    ·    按 Enter 在浏览器中打开 {host}",
+                        "{keyword}    ·    Press Enter to open {host}",
+                        "{keyword}    ·    Enter で {host} を開く"
+                    ),
                     false,
                 )
             }
@@ -180,7 +193,12 @@ impl App {
             } => {
                 if provider == "mymemory" && text.len() > 500 {
                     (
-                        format!("MyMemory 限 500 字节，当前 {} 字节", text.len()),
+                        trf!(
+                            "MyMemory 限 500 字节，当前 {} 字节",
+                            "MyMemory limit is 500 bytes. Current size is {} bytes.",
+                            "MyMemory は 500 バイトまでです（現在 {} バイト）",
+                            text.len()
+                        ),
                         true,
                     )
                 } else if !self.literal.get() && ui.text(INPUT).trim() != text {
@@ -230,7 +248,14 @@ impl App {
         self.selecting.set(worker.is_ok());
         if worker.is_err() {
             self.show();
-            self.ui.message("无法启动划词翻译，请重试", true);
+            self.ui.message(
+                tr!(
+                    "无法启动划词翻译，请重试",
+                    "Cannot start selection translation. Try again.",
+                    "選択翻訳を開始できません。もう一度お試しください"
+                ),
+                true,
+            );
         }
     }
 
@@ -279,7 +304,14 @@ impl App {
                 ) as isize
                     <= 32
                 {
-                    ui.message("无法打开网页，请检查默认浏览器", true);
+                    ui.message(
+                        tr!(
+                            "无法打开网页，请检查默认浏览器",
+                            "Cannot open the link. Check your default browser.",
+                            "既定のブラウザーを確認してください"
+                        ),
+                        true,
+                    );
                 } else {
                     self.hide();
                 }
@@ -291,13 +323,21 @@ impl App {
                 text,
             } if !text.is_empty() => {
                 if self.outstanding.get() >= 3 {
-                    ui.message("还有请求在处理，请稍后再试", true);
+                    ui.message(
+                        tr!(
+                            "还有请求在处理，请稍后再试",
+                            "Please wait for pending requests.",
+                            "処理中です。しばらくお待ちください"
+                        ),
+                        true,
+                    );
                     return;
                 }
                 self.refresh();
                 let id = self.generation.get();
                 let sender = self.sender.clone();
                 let handle = hwnd as usize;
+                let custom = (provider == "custom").then(|| self.cfg.borrow().custom.clone());
                 let worker = std::thread::Builder::new().spawn(move || {
                     let notify = |reply| {
                         if sender.send(reply).is_ok() {
@@ -306,17 +346,47 @@ impl App {
                     };
                     // A local hit never needs the fallback provider's credentials.
                     if let Some(choices) = dictionary::lookup(&source, &target, &text) {
-                        notify(Reply::Translated(id, "本地词典", Ok(choices)));
+                        notify(Reply::Translated(
+                            id,
+                            label(PROVIDERS, "local"),
+                            Ok(choices),
+                        ));
                         return;
                     }
                     let name = label(PROVIDERS, &provider);
                     let result = (|| {
+                        if let Some(api) = custom {
+                            if api.endpoint.is_empty() {
+                                return Err(tr!(
+                                    "请先在「设置 → 翻译」中填写自定义 API 地址",
+                                    "Set a custom URL in Settings → Translation.",
+                                    "設定の「翻訳」で API の URL を指定してください"
+                                )
+                                .into());
+                            }
+                            let key =
+                                system::load_key(&translate::custom_credential(&api.endpoint)?)?;
+                            notify(Reply::Online(id, name));
+                            return translate::custom(
+                                &api.endpoint,
+                                &api.template,
+                                &api.path,
+                                &key,
+                                &source,
+                                &target,
+                                &text,
+                            );
+                        }
                         let key = if provider == "mymemory" {
                             String::new()
                         } else {
                             let key = system::load_key(&provider)?;
                             if key.is_empty() {
-                                return Err(format!("请先在设置中填写 {name} 的 API 密钥"));
+                                return Err(trf!(
+                                    "请先在设置中填写 {name} 的 API 密钥",
+                                    "Enter your {name} API key in Settings.",
+                                    "設定で {name} の API キーを入力してください"
+                                ));
                             }
                             key
                         };
@@ -326,14 +396,28 @@ impl App {
                     notify(Reply::Translated(id, name, result));
                 });
                 if worker.is_err() {
-                    return ui.message("无法启动翻译任务，请稍后再试", true);
+                    return ui.message(
+                        tr!(
+                            "无法启动翻译任务，请稍后再试",
+                            "Cannot start translation. Try again.",
+                            "翻訳を開始できません。もう一度お試しください"
+                        ),
+                        true,
+                    );
                 }
                 self.outstanding.set(self.outstanding.get() + 1);
                 self.loading.set(true);
 
-                ui.message("正在查询…", false);
+                ui.message(tr!("正在查询…", "Looking up…", "検索中…"), false);
             }
-            _ => ui.message("请输入要翻译或查询的内容", true),
+            _ => ui.message(
+                tr!(
+                    "请输入要翻译或查询的内容",
+                    "Enter text to translate.",
+                    "翻訳するテキストを入力してください"
+                ),
+                true,
+            ),
         }
     }
 
@@ -343,7 +427,14 @@ impl App {
             let (id, origin, result) = match reply {
                 Reply::Online(id, name) => {
                     if id == self.generation.get() {
-                        ui.message(&format!("正在使用 {name} 在线翻译…"), false);
+                        ui.message(
+                            &trf!(
+                                "正在使用 {name} 翻译…",
+                                "Translating with {name}…",
+                                "{name} で翻訳中…"
+                            ),
+                            false,
+                        );
                     }
                     continue;
                 }
@@ -428,13 +519,23 @@ impl App {
             VK_TAB => {
                 SetFocus(GetNextDlgTabItem(self.ui.hwnd, focus, shift as i32));
             }
-            VK_A if ctrl && matches!(id, INPUT | OUTPUT | SECRET | RULES) => {
+            VK_A if ctrl
+                && matches!(
+                    id,
+                    INPUT | OUTPUT | SECRET | RULES | ENDPOINT | TEMPLATE | RESPONSE_PATH
+                ) =>
+            {
                 SendMessageW(focus, EM_SETSEL, 0, -1);
             }
             VK_RETURN if ctrl && !self.ui.settings.get() => self.copy(),
             VK_RETURN if id == INPUT && !shift => self.submit(),
-            VK_RETURN if id == SECRET || (id == RULES && ctrl) => self.settings_click(SAVE),
-            VK_RETURN if !matches!(id, INPUT | OUTPUT | RULES) && id != 0 => {
+            VK_RETURN
+                if matches!(id, SECRET | ENDPOINT | RESPONSE_PATH)
+                    || (matches!(id, RULES | TEMPLATE) && ctrl) =>
+            {
+                self.settings_click(SAVE)
+            }
+            VK_RETURN if !matches!(id, INPUT | OUTPUT | RULES | TEMPLATE) && id != 0 => {
                 SendMessageW(focus, BM_CLICK, 0, 0);
             }
             VK_OEM_COMMA if ctrl && !self.ui.settings.get() => self.open_settings(),
@@ -451,7 +552,11 @@ impl App {
         let hwnd = ui.hwnd;
         match msg {
             WM_SETFOCUS => {
-                SetFocus(ui.item(if ui.settings.get() { GENERAL } else { INPUT }));
+                SetFocus(ui.item(if ui.settings.get() {
+                    ui.page.get()
+                } else {
+                    INPUT
+                }));
             }
             WM_PAINT => ui.paint(),
             WM_ERASEBKGND => return Some(1),
@@ -471,6 +576,16 @@ impl App {
                 if id == INPUT && action == EN_CHANGE {
                     self.literal.set(false);
                     self.refresh();
+                } else if id == ENDPOINT && action == EN_CHANGE {
+                    self.endpoint_changed();
+                } else if id == ENDPOINT
+                    && action == EN_KILLFOCUS
+                    && ui.settings.get()
+                    && ui.custom()
+                    && SendMessageW(ui.item(ENDPOINT), EM_GETMODIFY, 0, 0) != 0
+                {
+                    SendMessageW(ui.item(ENDPOINT), EM_SETMODIFY, 0, 0);
+                    self.load_service_key();
                 } else if action == BN_CLICKED && lp != 0 {
                     self.command(id);
                 }
@@ -581,7 +696,12 @@ unsafe fn launch() -> Result<(), String> {
     let background = std::env::args_os().any(|arg| arg == "--background");
     let singleton = CreateMutexW(null(), 0, w!(r"Local\MiniTranslation.Instance.v1"));
     if singleton.is_null() {
-        return Err("无法初始化应用实例".into());
+        return Err(tr!(
+            "无法初始化应用实例",
+            "Cannot initialize MiniTranslation.",
+            "MiniTranslation を初期化できません"
+        )
+        .into());
     }
     if GetLastError() == ERROR_ALREADY_EXISTS {
         if !background {
@@ -611,7 +731,12 @@ unsafe fn launch() -> Result<(), String> {
         ..Default::default()
     };
     if RegisterClassW(&class) == 0 {
-        return Err("无法注册窗口".into());
+        return Err(tr!(
+            "无法注册窗口",
+            "Cannot register the window.",
+            "ウィンドウを登録できません"
+        )
+        .into());
     }
     let hwnd = CreateWindowExW(
         WS_EX_APPWINDOW | WS_EX_TOPMOST,
@@ -628,14 +753,24 @@ unsafe fn launch() -> Result<(), String> {
         null(),
     );
     if hwnd.is_null() {
-        return Err("无法创建翻译窗口".into());
+        return Err(tr!(
+            "无法创建翻译窗口",
+            "Cannot create the translation window.",
+            "翻訳ウィンドウを作成できません"
+        )
+        .into());
     }
     let (sender, receiver) = mpsc::channel();
     let mut warning = None;
     let cfg = Config::load().unwrap_or_else(|e| {
-        warning = Some(format!("{e}，已使用默认设置"));
+        warning = Some(trf!(
+            "{e}，已使用默认设置",
+            "{e}. Using defaults.",
+            "{e}。初期設定を使用します"
+        ));
         Config::default()
     });
+    cfg.language.apply();
     let app = App {
         ui: Ui::new(hwnd, icon)?,
         cfg: RefCell::new(cfg),
@@ -660,7 +795,14 @@ unsafe fn launch() -> Result<(), String> {
             warning = Some(err);
         }
         if !app.tray(NIM_ADD) {
-            warning = Some("托盘图标未能加载，请重新启动程序".into());
+            warning = Some(
+                tr!(
+                    "托盘图标未能加载，请重新启动程序",
+                    "Tray icon unavailable. Restart the app.",
+                    "トレイアイコンを表示できません。再起動してください"
+                )
+                .into(),
+            );
         }
         if !background || warning.is_some() {
             app.show();
