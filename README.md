@@ -1,12 +1,16 @@
 # MiniTranslation
 
-MiniTranslation v0.4.0 是一款 Windows 托盘翻译工具，使用 Rust、Win32 和系统自带的 WinHTTP。双击 Ctrl 即可开始输入，按 Enter 翻译，按 Ctrl + Enter 复制译文。
+轻量、免安装的 Windows 托盘翻译工具。双击 <kbd>Ctrl</kbd> 即可输入，按 <kbd>Enter</kbd> 翻译，按 <kbd>Ctrl</kbd> + <kbd>Enter</kbd> 复制译文。
+
+**[下载 Windows x64](https://github.com/moranxichen/MiniTranslation/releases/latest/download/MiniTranslation-x64.exe)** · [下载 Windows x86](https://github.com/moranxichen/MiniTranslation/releases/latest/download/MiniTranslation-x86.exe) · [中英离线词库](https://github.com/moranxichen/MiniTranslation/releases/latest/download/MiniTranslation-dictionaries.zip) · [所有版本](https://github.com/moranxichen/MiniTranslation/releases)
+
+![双击 Ctrl 唤起翻译框，输入 rainbow 查本地词典，单击第二条释义复制](assets/demos/quick-translate.gif)
 
 **中英互译优先查本地词典。** 词库独立于 exe，命中时无需联网或配置 API 密钥。没有安装对应词库、未命中或翻译其他语言时，程序会将原文发送到选定的在线服务。默认在线服务 MyMemory 免密钥。
 
 ## 开始使用
 
-1. 将 `dist\MiniTranslation.exe` 和同级的 `dictionaries` 文件夹放到固定目录，双击运行。只有源码时，先按[构建与测试](#构建与测试)生成程序。
+1. 64 位 Windows 下载 `MiniTranslation-x64.exe`，32 位 Windows 下载 `MiniTranslation-x86.exe`。将其中一份放到固定目录，双击运行。要使用[离线词典](#离线词典)，再将词库包解压到同一目录。
 2. 双击 Ctrl 或单击托盘图标唤起翻译框。输入框会自动获得焦点并选中上次的文字，直接打字即可替换。输入 `apple`，按 Enter 查询。Shift + Enter 可换行。
 3. 所有释义和候选译文直接列在结果区，较长时可滚动。单击任意一条即可复制这条内容，复制按钮或 Ctrl + Enter 默认复制首条，之后复制上次点选的条目。
 4. 按 Esc 或点击窗口外部即可隐藏翻译框。点输入框右侧的齿轮或按 `Ctrl + ,` 打开设置。
@@ -19,6 +23,8 @@ MiniTranslation v0.4.0 是一款 Windows 托盘翻译工具，使用 Rust、Win3
 - 「翻译」用于选择默认服务和目标语言、管理 API 密钥或接入[自定义 API](#自定义-api)。
 - 「关键词」用于编辑语言、服务和网页查询的快捷指令。「词库」可查看本地词典的安装状态。
 
+![在常规设置中预览薄荷、海蓝、浅紫和夜色四种主题，保存后使用夜色主题查词](assets/demos/themes.gif)
+
 可在设置中或右键托盘图标切换「开机自启动」。它默认关闭，开启后在当前 Windows 用户登录时静默运行。移动程序后请在新位置重新开启。要彻底退出程序，在翻译窗口按 Ctrl + Q，或右键托盘图标选择「退出」。
 
 ## 离线词典
@@ -28,7 +34,7 @@ MiniTranslation v0.4.0 是一款 Windows 托盘翻译工具，使用 Rust、Win3
 **安装或更新词库**时，将单独的 `MiniTranslation-dictionaries.zip` 解压到 exe 所在目录。目录结构如下。
 
 ```text
-MiniTranslation.exe
+MiniTranslation-x64.exe
 dictionaries/
   en-zh.mtd
   zh-en.mtd
@@ -58,6 +64,8 @@ python tools/download_dictionary.py
 
 **默认关闭。** 在「设置 → 常规」中开启「划词翻译」并保存。选中其他应用中的文字后，按 Ctrl + Alt + D 即可翻译。该组合键也可自定义。
 
+![选中阅读材料中的 sunflower，按 Ctrl + Alt + D 查看向日葵的中文释义](assets/demos/selection.gif)
+
 只有按下划词快捷键时，程序才通过 Windows UI Automation 读取选区，按完整原文查询。划词时不读写剪贴板，不解析关键词。例如选中 `yd hello` 会翻译整段文字，不会打开网页。
 
 密码框不支持划词。部分应用不向 Windows 提供选区内容，此时请手动复制并粘贴到翻译框。
@@ -65,6 +73,8 @@ python tools/download_dictionary.py
 ## 关键词
 
 用法参考 [Listary 的网络搜索](https://help.listary.com/zh-Hans/web-search)。关键词区分大小写，后面要加空格。可以组合一个服务名和一个目标语言或语言对，临时覆盖默认设置。指定翻译服务后仍然优先查本地词典，未命中时才调用指定服务。
+
+![输入 jp 和空格指定日语，翻译“早上好”，再按 Ctrl + Enter 复制译文](assets/demos/keywords.gif)
 
 | 输入 | 按 Enter 后 |
 | --- | --- |
@@ -144,7 +154,16 @@ MyMemory 的首选译文有时会偏离语境。如果该次响应里还有同�
 
 ## 构建与测试
 
-在 Windows 上安装 Rust 稳定版 MSVC 工具链、Visual Studio C++ 构建工具和 Windows SDK，然后在仓库根目录运行以下命令。
+### GitHub Actions
+
+[Windows 构建工作流](.github/workflows/release.yml) 使用 Rust 和 MSVC 分别构建 x86、x64，静态链接 C 运行库，并检查 EXE 的目标架构。
+
+- 推送到 `main` 或在 [Actions](https://github.com/moranxichen/MiniTranslation/actions/workflows/release.yml) 中手动运行，可下载两个版本的 EXE。
+- 推送 `v` 开头的版本标签时，两项构建都成功后会创建 GitHub Release，附上两份 EXE。工作流还会单独打包中英词库和许可文件。若词库上游暂时不可用，仍会发布主程序。
+
+### 本地构建
+
+程序使用 Rust、Win32 和系统自带的 WinHTTP。在 Windows 上安装 Rust 稳定版 MSVC 工具链、Visual Studio C++ 构建工具和 Windows SDK，然后在仓库根目录运行以下命令。
 
 ```powershell
 cargo test --locked

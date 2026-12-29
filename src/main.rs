@@ -88,9 +88,12 @@ impl App {
             "MiniTranslation  ·  {}",
             self.cfg.borrow().keys.launcher.label()
         );
-        for (dst, src) in icon.szTip.iter_mut().zip(tip.encode_utf16()) {
+        // NOTIFYICONDATAW is packed on x86. Fill the text in aligned storage.
+        let mut buffer = [0u16; 128];
+        for (dst, src) in buffer.iter_mut().take(127).zip(tip.encode_utf16()) {
             *dst = src;
         }
+        icon.szTip = buffer;
         Shell_NotifyIconW(operation, &icon) != 0
     }
 

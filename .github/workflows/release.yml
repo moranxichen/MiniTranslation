@@ -1,0 +1,148 @@
+name: Windows builds and releases
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Windows ${{ matrix.arch }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86
+            target: i686-pc-windows-msvc
+            machine: '014c'
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+            machine: '8664'
+    env:
+      TARGET: ${{ matrix.target }}
+      EXE: MiniTranslation-${{ matrix.arch }}.exe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust target
+        run: rustup toolchain install stable --profile minimal --target "$env:TARGET" --no-self-update
+
+      - name: Build release executable
+        run: cargo +stable build --release --locked --target "$env:TARGET" --bin MiniTranslation
+
+      - name: Verify PE architecture and name the executable
+        env:
+          MACHINE: ${{ matrix.machine }}
+        run: |
+          $source = "target/$env:TARGET/release/MiniTranslation.exe"
+          $bytes = Get-Content -LiteralPath $source -AsByteStream -Raw
+          $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+          $machine = [BitConverter]::ToUInt16($bytes, $pe + 4).ToString('x4')
+          if ([BitConverter]::ToUInt32($bytes, $pe) -ne 0x4550 -or $machine -ne $env:MACHINE) {
+            throw "Invalid PE file or unexpected machine $machine for $env:TARGET"
+          }
+          Copy-Item -LiteralPath $source -Destination $env:EXE
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.EXE }}
+          path: ${{ env.EXE }}
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+
+  dictionaries:
+    name: Package optional offline dictionaries
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    continue-on-error: true
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build dictionaries and include attribution and licenses
+        run: |
+          python3 tools/download_dictionary.py
+          cd dist
+          python3 -m zipfile -c MiniTranslation-dictionaries.zip dictionaries
+
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: MiniTranslation-dictionaries.zip
+          path: dist/MiniTranslation-dictionaries.zip
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    name: Publish GitHub Release
+    needs: [build, dictionaries]
+    # Publishing requires both Windows builds, even if the word sources were offline.
+    if: >-
+      !cancelled() && github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    concurrency: release-${{ github.ref }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: MiniTranslation-*.exe
+          merge-multiple: true
+          skip-decompress: true
+
+      - name: Fetch optional dictionary ZIP without expanding it
+        id: dictionaries
+        if: needs.dictionaries.outputs.artifact != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: MiniTranslation-dictionaries.zip
+          skip-decompress: true
+
+      - name: Create release or add missing assets on a rerun
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          DICTIONARIES: ${{ steps.dictionaries.outcome }}
+        run: |
+          files=(MiniTranslation-x86.exe MiniTranslation-x64.exe)
+          for file in "${files[@]}"; do
+            test -s "$file"
+          done
+          if [[ "$DICTIONARIES" == success && -s MiniTranslation-dictionaries.zip ]]; then
+            files+=(MiniTranslation-dictionaries.zip)
+          else
+            echo "::warning::Offline dictionaries unavailable. Publishing both executables."
+          fi
+          if assets=$(gh release view "$TAG" --json assets --jq '.assets[].name'); then
+            for file in "${files[@]}"; do
+              if ! grep -Fxq "$file" <<< "$assets"; then
+                gh release upload "$TAG" "$file"
+              fi
+            done
+          else
+            cat > notes.md <<'NOTES'
+            ## 下载与使用
+
+            - 64 位 Windows 请选择 `MiniTranslation-x64.exe`，32 位 Windows 请选择 `MiniTranslation-x86.exe`。下载其中一个即可直接运行，无需安装。
+            - 双击 `Ctrl` 唤出翻译框，按 `Enter` 翻译，按 `Ctrl + Enter` 复制译文。按 `Esc` 隐藏窗口。
+            - 中英离线词库可选。将 `MiniTranslation-dictionaries.zip` 解压到 EXE 所在目录，让 `dictionaries` 文件夹与 EXE 同级。若无词库附件，可按 README 单独生成。
+            NOTES
+            gh release create "$TAG" "${files[@]}" --verify-tag --title "MiniTranslation $TAG" --notes-file notes.md
+          fi
