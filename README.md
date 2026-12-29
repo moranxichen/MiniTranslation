@@ -1,6 +1,23 @@
 # MiniTranslation
 
+**简体中文** · [English](README.en.md) · [日本語](README.ja.md)
+
 轻量、免安装的 Windows 托盘翻译工具。双击 <kbd>Ctrl</kbd> 即可输入，按 <kbd>Enter</kbd> 翻译，按 <kbd>Ctrl</kbd> + <kbd>Enter</kbd> 复制译文。
+
+| x64 主程序 | x86 主程序 | 托盘空闲内存 · x64 |
+| --- | --- | --- |
+| **466 KiB** | **411.5 KiB** | 专用工作集 **约 1.5 MiB**，总工作集 **约 18.5 MiB** |
+
+单个 EXE 即可运行。中英词库单独下载，查词时按需读取，不会将整个词库加载到内存。
+
+<details>
+<summary>文件大小和内存占用是怎么测的？</summary>
+
+文件大小取自 [v0.4.0 发布附件](https://github.com/moranxichen/MiniTranslation/releases/tag/v0.4.0)，不含可选词库。内存数据来自一台 Windows 11 x64 电脑，本地构建的 v0.4.0 x64 已在托盘运行约 5 小时，两个方向的词库均已安装。
+
+翻译窗口隐藏、没有翻译请求时，每 5 秒读取一次 Windows 进程性能计数器，持续 60 秒，取 13 次采样的中位数。专用工作集（`WorkingSetPrivate`）只计算进程独占的物理内存。[总工作集](https://learn.microsoft.com/zh-cn/windows/win32/memory/working-set)（`WorkingSet`）还包括可共享的内存页，已包含专用部分。实际占用会随系统环境和使用情况变化。
+
+</details>
 
 **[下载 Windows x64](https://github.com/moranxichen/MiniTranslation/releases/latest/download/MiniTranslation-x64.exe)** · [下载 Windows x86](https://github.com/moranxichen/MiniTranslation/releases/latest/download/MiniTranslation-x86.exe) · [中英离线词库](https://github.com/moranxichen/MiniTranslation/releases/latest/download/MiniTranslation-dictionaries.zip) · [所有版本](https://github.com/moranxichen/MiniTranslation/releases)
 
@@ -64,7 +81,7 @@ python tools/download_dictionary.py
 
 **默认关闭。** 在「设置 → 常规」中开启「划词翻译」并保存。选中其他应用中的文字后，按 Ctrl + Alt + D 即可翻译。该组合键也可自定义。
 
-![选中阅读材料中的 sunflower，按 Ctrl + Alt + D 查看向日葵的中文释义](assets/demos/selection.gif)
+![选中 sunflower，按 Ctrl + Alt + D 查看中文释义“向日葵”](assets/demos/selection.gif)
 
 只有按下划词快捷键时，程序才通过 Windows UI Automation 读取选区，按完整原文查询。划词时不读写剪贴板，不解析关键词。例如选中 `yd hello` 会翻译整段文字，不会打开网页。
 
