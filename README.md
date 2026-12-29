@@ -158,8 +158,9 @@ MyMemory 的首选译文有时会偏离语境。如果该次响应里还有同�
 
 [Windows 构建工作流](.github/workflows/release.yml) 使用 Rust 和 MSVC 分别构建 x86、x64，静态链接 C 运行库，并检查 EXE 的目标架构。
 
-- 推送到 `main` 或在 [Actions](https://github.com/moranxichen/MiniTranslation/actions/workflows/release.yml) 中手动运行，可下载两个版本的 EXE。
+- 推送到 `main` 或在 [Actions](https://github.com/moranxichen/MiniTranslation/actions/workflows/release.yml) 中手动运行并留空 `release_tag`，可下载两个版本的 EXE。
 - 推送 `v` 开头的版本标签时，两项构建都成功后会创建 GitHub Release，附上两份 EXE。工作流还会单独打包中英词库和许可文件。若词库上游暂时不可用，仍会发布主程序。
+- 需要补发已有标签时，从 `main` 手动运行并填写 `release_tag`，例如 `v0.4.0`。工作流会构建该标签的源码，保留已有附件，只补充缺失的文件。
 
 ### 本地构建
 

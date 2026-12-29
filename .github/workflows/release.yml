@@ -5,9 +5,18 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '留空只构建。要补发已有版本，请从 main 运行并填写已有标签，如 v0.4.0'
+        type: string
+        required: false
 
 permissions:
   contents: read
+
+env:
+  # Rebuild an existing tag with the latest workflow without moving the tag.
+  SOURCE_REF: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
 
 jobs:
   build:
@@ -29,6 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.SOURCE_REF }}
           persist-credentials: false
 
       - name: Install Rust target
@@ -60,7 +70,9 @@ jobs:
 
   dictionaries:
     name: Package optional offline dictionaries
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.ref == 'refs/heads/main' && startsWith(inputs.release_tag, 'v'))
     runs-on: ubuntu-latest
     timeout-minutes: 8
     continue-on-error: true
@@ -69,6 +81,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.SOURCE_REF }}
           persist-credentials: false
 
       - name: Build dictionaries and include attribution and licenses
@@ -91,10 +104,11 @@ jobs:
     needs: [build, dictionaries]
     # Publishing requires both Windows builds, even if the word sources were offline.
     if: >-
-      !cancelled() && github.event_name == 'push' &&
-      startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success'
+      !cancelled() && needs.build.result == 'success' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+       (github.ref == 'refs/heads/main' && startsWith(inputs.release_tag, 'v')))
     runs-on: ubuntu-latest
-    concurrency: release-${{ github.ref }}
+    concurrency: release-${{ inputs.release_tag || github.ref_name }}
     permissions:
       contents: write
     steps:
@@ -118,8 +132,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
           DICTIONARIES: ${{ steps.dictionaries.outcome }}
+          RELEASE_NOTES: |
+            ## 下载与使用
+
+            - 64 位 Windows 请选择 `MiniTranslation-x64.exe`，32 位 Windows 请选择 `MiniTranslation-x86.exe`。下载其中一个即可直接运行，无需安装。
+            - 双击 `Ctrl` 唤出翻译框，按 `Enter` 翻译，按 `Ctrl + Enter` 复制译文。按 `Esc` 隐藏窗口。
+            - 中英离线词库可选。将 `MiniTranslation-dictionaries.zip` 解压到 EXE 所在目录，让 `dictionaries` 文件夹与 EXE 同级。若无词库附件，可按 README 单独生成。
         run: |
           files=(MiniTranslation-x86.exe MiniTranslation-x64.exe)
           for file in "${files[@]}"; do
@@ -137,12 +157,5 @@ jobs:
               fi
             done
           else
-            cat > notes.md <<'NOTES'
-            ## 下载与使用
-
-            - 64 位 Windows 请选择 `MiniTranslation-x64.exe`，32 位 Windows 请选择 `MiniTranslation-x86.exe`。下载其中一个即可直接运行，无需安装。
-            - 双击 `Ctrl` 唤出翻译框，按 `Enter` 翻译，按 `Ctrl + Enter` 复制译文。按 `Esc` 隐藏窗口。
-            - 中英离线词库可选。将 `MiniTranslation-dictionaries.zip` 解压到 EXE 所在目录，让 `dictionaries` 文件夹与 EXE 同级。若无词库附件，可按 README 单独生成。
-            NOTES
-            gh release create "$TAG" "${files[@]}" --verify-tag --title "MiniTranslation $TAG" --notes-file notes.md
+            gh release create "$TAG" "${files[@]}" --verify-tag --title "MiniTranslation $TAG" --notes "$RELEASE_NOTES"
           fi
